@@ -1,0 +1,95 @@
+@import "@fontsource/metropolis/500.css";
+@import "@fontsource/metropolis/600.css";
+@import "@fontsource/metropolis/700.css";
+@import "@fontsource/metropolis/800.css";
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Metropolis", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --color-ink: #21133f;
+  --color-muted: #665b79;
+  --color-primary: #351078;
+  --color-royal: #5725c8;
+  --color-bright: #792eff;
+  --color-accent: #ff6a00;
+  --color-accent-light: #ff914d;
+  --color-lavender: #f3eeff;
+  --color-lavender-light: #e9dfff;
+  --color-line: #e7dff5;
+  --color-cream: #fffaf5;
+
+  --animate-float: float 6s ease-in-out infinite;
+  --animate-float-slow: float 8s ease-in-out 1.2s infinite;
+  --animate-queue: queue 2.8s ease-in-out infinite;
+  --animate-marquee: marquee 28s linear infinite;
+
+  @keyframes float {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-12px);
+    }
+  }
+  @keyframes queue {
+    0% {
+      transform: translateX(0);
+      opacity: 0.35;
+    }
+    50% {
+      opacity: 1;
+    }
+    100% {
+      transform: translateX(-14px);
+      opacity: 0.35;
+    }
+  }
+  @keyframes marquee {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(-50%);
+    }
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+@layer base {
+  body {
+    background: #ffffff;
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-weight: 500;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    line-height: 1.08;
+    letter-spacing: -0.03em;
+    font-weight: 800;
+    color: var(--color-ink);
+  }
+}
+
+::selection {
+  background: var(--color-accent);
+  color: #ffffff;
+}
+
+/* Thin elegant scrollbar for horizontal strips */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
