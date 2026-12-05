@@ -1,0 +1,62 @@
+"""Core configuration — env-driven, no secrets committed."""
+import os
+
+
+class Settings:
+    DATABASE_URL: str = os.environ.get("DATABASE_URL", "sqlite:///./nahiq.db")
+    JWT_SECRET: str = os.environ.get("JWT_SECRET", "dev-only-secret-change-in-production")
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", "10080"))  # 7 days
+    ENVIRONMENT: str = os.environ.get("ENVIRONMENT", "development")
+    OTP_DEMO_MODE: bool = os.environ.get("OTP_DEMO_MODE", "true").lower() == "true"
+    # Phase 5 — SMS OTP provider. "demo" returns the code in the response
+    # (dev only — see services/otp.py); "msg91" / "twilio" send real SMS.
+    # Demo mode is honoured ONLY when ENVIRONMENT != "production".
+    OTP_PROVIDER: str = os.environ.get("OTP_PROVIDER", "demo").lower()
+    OTP_RESEND_COOLDOWN_SECONDS: int = int(os.environ.get("OTP_RESEND_COOLDOWN_SECONDS", "60"))
+    OTP_MAX_ATTEMPTS: int = int(os.environ.get("OTP_MAX_ATTEMPTS", "5"))
+    MSG91_AUTH_KEY: str = os.environ.get("MSG91_AUTH_KEY", "")
+    MSG91_SENDER_ID: str = os.environ.get("MSG91_SENDER_ID", "NAHIQ")
+    TWILIO_ACCOUNT_SID: str = os.environ.get("TWILIO_ACCOUNT_SID", "")
+    TWILIO_AUTH_TOKEN: str = os.environ.get("TWILIO_AUTH_TOKEN", "")
+    TWILIO_FROM_NUMBER: str = os.environ.get("TWILIO_FROM_NUMBER", "")
+    # Phase 5 — live payment providers (keys absent = not configured; the
+    # create-checkout endpoint answers 503 and simulated payments stay dev-only).
+    PAYMENT_PROVIDER: str = os.environ.get("PAYMENT_PROVIDER", "simulated").lower()
+    RAZORPAY_KEY_ID: str = os.environ.get("RAZORPAY_KEY_ID", "")
+    RAZORPAY_KEY_SECRET: str = os.environ.get("RAZORPAY_KEY_SECRET", "")
+    RAZORPAY_WEBHOOK_SECRET: str = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
+    CASHFREE_APP_ID: str = os.environ.get("CASHFREE_APP_ID", "")
+    CASHFREE_SECRET_KEY: str = os.environ.get("CASHFREE_SECRET_KEY", "")
+    CASHFREE_WEBHOOK_SECRET: str = os.environ.get("CASHFREE_WEBHOOK_SECRET", "")
+    CASHFREE_ENVIRONMENT: str = os.environ.get("CASHFREE_ENVIRONMENT", "SANDBOX")
+    RESEND_API_KEY: str = os.environ.get("RESEND_API_KEY", "")
+    SENTRY_DSN: str = os.environ.get("SENTRY_DSN", "")
+    FCM_SERVER_KEY: str = os.environ.get("FCM_SERVER_KEY", "")
+    GST_RATE: float = float(os.environ.get("GST_RATE", "0.05"))
+    PAYMENT_WEBHOOK_SECRET: str = os.environ.get("PAYMENT_WEBHOOK_SECRET", "dev-webhook-secret")
+    SUPABASE_JWT_SECRET: str = os.environ.get("SUPABASE_JWT_SECRET", "")
+    SUPABASE_URL: str = os.environ.get("SUPABASE_URL", "")
+    # Supabase Storage signed uploads (Option A — service key stays server-side).
+    SUPABASE_SERVICE_ROLE_KEY: str = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    SUPABASE_STORAGE_BUCKET: str = os.environ.get("SUPABASE_STORAGE_BUCKET", "nahiq-media")
+    PICKUP_BUFFER_MINUTES: int = int(os.environ.get("PICKUP_BUFFER_MINUTES", "10"))
+    PICKUP_TOKEN_TTL_MINUTES: int = 15
+    # Phase 4 — background jobs (minutes). Overridable per environment.
+    ORDER_ACCEPT_TIMEOUT_MINUTES: int = int(os.environ.get("ORDER_ACCEPT_TIMEOUT_MINUTES", "10"))
+    UNPAID_ORDER_TIMEOUT_MINUTES: int = int(os.environ.get("UNPAID_ORDER_TIMEOUT_MINUTES", "15"))
+    # CORS: comma-separated allowed origins. Required in production
+    # (startup fails without it — see app/main.py); "*" in dev only.
+    CORS_ORIGINS: str = os.environ.get("CORS_ORIGINS", "")
+    # Rate limiting (slowapi, per-IP) — "false" disables it. The
+    # per-account failed-login guard in auth.py is separate and always on.
+    RATE_LIMIT_ENABLED: bool = os.environ.get("RATE_LIMIT_ENABLED", "true").lower() == "true"
+
+
+# Current legal terms version (Phase 3). Stored on users/restaurants at
+# acceptance time (db/migrations/007_terms.sql); bump when the terms
+# change so re-acceptance can be required.
+CURRENT_TERMS_VERSION: str = "1.0"
+
+
+settings = Settings()

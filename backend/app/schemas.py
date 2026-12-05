@@ -1,0 +1,506 @@
+"""Pydantic v2 schemas — request/response contracts for /api/v1."""
+from datetime import date, datetime
+from typing import Any, Optional
+
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+# Exactly five platform roles (clarified 2026-12-05).
+ROLES = {"super_admin", "city_manager", "key_account_manager", "shop_owner", "customer"}
+# Roles creatable by public self-registration. Staff roles (city_manager,
+# key_account_manager, super_admin) are created ONLY by a Super Admin via
+# POST /api/v1/admin/staff — see routers/auth.py + routers/admin.py.
+PUBLIC_REGISTER_ROLES = {"customer", "shop_owner"}
+
+
+# ---------- Auth ----------
+class RegisterIn(BaseModel):
+    email: EmailStr
+    phone: Optional[str] = None
+    password: str = Field(min_length=6)
+    full_name: Optional[str] = None
+    role: str = "customer"
+    # Phase 3 — must be True for new signups (the client shows the terms
+    # and records acceptance); the endpoint rejects True-absent payloads.
+    terms_accepted: Optional[bool] = None
+
+    @field_validator("role")
+    @classmethod
+    def _role(cls, v):
+        if v not in ROLES:
+            raise ValueError(f"role must be one of {sorted(ROLES)}")
+        return v
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class OtpRequestIn(BaseModel):
+    phone: str = Field(min_length=6)
+
+
+class OtpVerifyIn(BaseModel):
+    phone: str
+    code: str = Field(min_length=4, max_length=10)
+
+
+class UserOut(BaseModel):
+    id: int
+    email: str
+    phone: Optional[str] = None
+    full_name: Optional[str] = None
+    role: str
+    city_id: Optional[int] = None
+    is_active: bool
+    terms_version: Optional[str] = None
+    terms_accepted_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
+
+
+# ---------- Cities / staff / KAM mappings (Super Admin only) ----------
+class CityCreate(BaseModel):
+    name: str
+    state: str = "Tamil Nadu"
+
+
+class CityOut(BaseModel):
+    id: int
+    name: str
+    state: Optional[str] = None
+    is_active: bool
+    created_at: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
+
+
+class StaffCreate(BaseModel):
+    email: EmailStr
+    phone: Optional[str] = None
+    password: str = Field(min_length=6)
+    full_name: Optional[str] = None
+    role: str  # city_manager | key_account_manager | super_admin
+    city_id: Optional[int] = None  # required for city_manager
+
+    @field_validator("role")
+    @classmethod
+    def _role(cls, v):
+        if v not in {"city_manager", "key_account_manager", "super_admin"}:
+            raise ValueError("role must be city_manager, key_account_manager or super_admin")
+        return v
+
+
+class KAMMappingCreate(BaseModel):
+    kam_user_id: int
+    restaurant_id: int
+
+
+class KAMMappingOut(BaseModel):
+    id: int
+    kam_user_id: int
+    restaurant_id: int
+    assigned_by: Optional[int] = None
+    is_active: bool
+    created_at: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
+
+
+class AuthOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut
+
+
+# ---------- Restaurants / menus ----------
+FSSAI_RE = r"^\d{14}$"
+GSTIN_RE = r"^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$"
+
+
+class RestaurantCreate(BaseModel):
+    name: str
+    description: Optional[str] = None
+    cuisine_type: Optional[str] = None
+    city: str
+    area: Optional[str] = None
+    address: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    image_url: Optional[str] = None
+    is_veg: bool = False
+    avg_prep_time_minutes: int = 20
+    slot_duration_minutes: int = 30
+    default_slot_capacity: int = 10
+    # FSSAI: 14-digit licence number + expiry are required on onboarding.
+    fssai_license_number: str = Field(pattern=FSSAI_RE)
+    fssai_valid_until: date
+    fssai_document_url: Optional[str] = None
+    gstin: Optional[str] = Field(default=None, pattern=GSTIN_RE)
+    # Phase 3 — must be True on onboarding (partner-terms acceptance step).
+    terms_accepted: Optional[bool] = None
+
+
+class RestaurantVerifyIn(BaseModel):
+    approved: bool
+    rejection_reason: Optional[str] = None
+
+
+class FssaiRenewalIn(BaseModel):
+    fssai_document_url: Optional[str] = None
+    fssai_valid_until: date
+    fssai_license_number: Optional[str] = Field(default=None, pattern=FSSAI_RE)
+
+
+class MenuItemCreate(BaseModel):
+    category_id: Optional[int] = None
+    name: str
+    description: Optional[str] = None
+    price_paise: int = Field(gt=0)
+    is_veg: bool = True
+    is_available: bool = True
+    prep_time_minutes: int = 15
+    image_url: Optional[str] = None
+
+
+class MenuItemUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    price_paise: Optional[int] = Field(default=None, gt=0)
+    is_veg: Optional[bool] = None
+    is_available: Optional[bool] = None
+    prep_time_minutes: Optional[int] = None
+    image_url: Optional[str] = None
+    category_id: Optional[int] = None
+
+
+class UploadSignIn(BaseModel):
+    restaurant_id: int
+    kind: str  # menu|logo|cover|fssai
+    filename: str
+    content_type: str
+    size_bytes: int = Field(gt=0)
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v):
+        if v not in {"menu", "logo", "cover", "fssai"}:
+            raise ValueError("kind must be menu, logo, cover or fssai")
+        return v
+
+
+# ---------- Carts ----------
+class CartCreate(BaseModel):
+    restaurant_id: int
+
+
+class CartItemCreate(BaseModel):
+    menu_item_id: int
+    quantity: int = Field(default=1, gt=0)
+    customisations: Optional[Any] = None
+
+
+# ---------- Pickup / orders ----------
+class SlotOut(BaseModel):
+    id: int
+    restaurant_id: int
+    date: date
+    start_time: str
+    end_time: str
+    capacity: int
+    reserved_count: int
+    remaining: int
+    is_available: bool
+    earliest_pickup_time: Optional[str] = None
+
+    model_config = {"from_attributes": True}
+
+
+class OrderItemIn(BaseModel):
+    menu_item_id: int
+    quantity: int = Field(default=1, gt=0)
+    customisations: Optional[Any] = None
+    # Phase 4 — server-side variant/add-on pricing. variant_id / addon_ids
+    # are resolved against the DB; unit_price_paise, if a client sends it,
+    # is IGNORED (the server recomputes from menu prices).
+    variant_id: Optional[int] = None
+    addon_ids: Optional[list[int]] = None
+    unit_price_paise: Optional[int] = None
+
+
+class OrderCreate(BaseModel):
+    cart_id: Optional[int] = None
+    restaurant_id: int
+    outlet_id: Optional[int] = None
+    pickup_slot_id: int
+    payment_method: str = "UPI"
+    items: Optional[list[OrderItemIn]] = None
+    idempotency_key: Optional[str] = None
+    coupon_code: Optional[str] = None
+    # Client-sent totals are IGNORED — the server recomputes subtotal/GST/
+    # total from menu prices, variant/add-on deltas and the coupon.
+    subtotal_paise: Optional[int] = None
+    total_paise: Optional[int] = None
+
+
+class OrderStatusUpdate(BaseModel):
+    status: str
+    reason: Optional[str] = None
+
+
+class PickupVerifyIn(BaseModel):
+    otp: str
+
+
+# ---------- Payments / refunds ----------
+class RefundCreate(BaseModel):
+    order_id: int
+    amount_paise: Optional[int] = Field(default=None, gt=0)
+    reason: Optional[str] = None
+
+
+# ---------- Subscriptions ----------
+class SubscriptionCreate(BaseModel):
+    restaurant_id: int
+    plan_id: int
+
+
+class SubscribeIn(BaseModel):
+    restaurant_id: int
+    plan_code: str  # starter|growth|pro
+    billing_cycle: str = "monthly"  # monthly|annual
+
+
+class ChangePlanIn(BaseModel):
+    plan_code: str
+    billing_cycle: str = "monthly"
+
+
+class OutletCreate(BaseModel):
+    name: str
+    address: Optional[str] = None
+    city: Optional[str] = None
+    phone: Optional[str] = None
+
+
+class RestaurantStaffAddIn(BaseModel):
+    user_id: int
+    role: str = "staff"
+
+
+# ---------- Reviews ----------
+class ReviewCreate(BaseModel):
+    order_id: int
+    rating: int = Field(ge=1, le=5)
+    comment: Optional[str] = None
+
+
+# ---------- Notifications / support ----------
+class NotificationCreate(BaseModel):
+    user_id: int
+    title: str
+    body: Optional[str] = None
+    type: str = "info"
+    reference_id: Optional[int] = None
+
+
+class SupportTicketCreate(BaseModel):
+    subject: str
+    message: str
+    category: str = "general"
+    restaurant_id: Optional[int] = None
+    order_id: Optional[int] = None
+
+
+class SupportTicketUpdate(BaseModel):
+    status: Optional[str] = None
+
+
+# ---------- Phase 4 ----------
+
+class VariantCreate(BaseModel):
+    name: str
+    price_delta_paise: int = 0
+    is_available: bool = True
+
+
+class VariantUpdate(BaseModel):
+    name: Optional[str] = None
+    price_delta_paise: Optional[int] = None
+    is_available: Optional[bool] = None
+
+
+class AddonCreate(BaseModel):
+    name: str
+    price_paise: int = Field(default=0, ge=0)
+    is_available: bool = True
+
+
+class AddonUpdate(BaseModel):
+    name: Optional[str] = None
+    price_paise: Optional[int] = Field(default=None, ge=0)
+    is_available: Optional[bool] = None
+
+
+class CustomisationGroupCreate(BaseModel):
+    name: str
+    min_selections: int = 0
+    max_selections: int = 1
+    is_required: bool = False
+
+
+class CustomisationGroupUpdate(BaseModel):
+    name: Optional[str] = None
+    min_selections: Optional[int] = None
+    max_selections: Optional[int] = None
+    is_required: Optional[bool] = None
+
+
+class RestaurantHourIn(BaseModel):
+    day_of_week: int = Field(ge=0, le=6)  # 0=Mon .. 6=Sun
+    open_time: str = Field(pattern=r"^\d{2}:\d{2}$")
+    close_time: str = Field(pattern=r"^\d{2}:\d{2}$")
+    is_closed: bool = False
+
+
+class RestaurantHoursPut(BaseModel):
+    hours: list[RestaurantHourIn]
+
+
+class SlotOverrideIn(BaseModel):
+    day_of_week: Optional[int] = Field(default=None, ge=0, le=6)  # null = every day
+    slot_start: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}$")  # null = every slot
+    capacity: int = Field(gt=0)
+
+
+class AvailabilityPatch(BaseModel):
+    is_open: Optional[bool] = None
+    busy_mode: Optional[bool] = None
+    slot_overrides: Optional[list[SlotOverrideIn]] = None
+
+
+class RestaurantStaffInviteIn(BaseModel):
+    email: EmailStr
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    role: str = "cashier"  # cashier|kds|pickup-verifier|manager
+
+    @field_validator("role")
+    @classmethod
+    def _role(cls, v):
+        from app.core.deps import RESTAURANT_STAFF_ROLES
+
+        allowed = RESTAURANT_STAFF_ROLES - {"owner"}
+        if v not in allowed:
+            raise ValueError(f"role must be one of {sorted(allowed)}")
+        return v
+
+
+class RestaurantStaffUpdate(BaseModel):
+    role: Optional[str] = None
+    is_active: Optional[bool] = None
+
+    @field_validator("role")
+    @classmethod
+    def _role(cls, v):
+        if v is None:
+            return v
+        from app.core.deps import RESTAURANT_STAFF_ROLES
+
+        if v not in RESTAURANT_STAFF_ROLES:
+            raise ValueError(f"role must be one of {sorted(RESTAURANT_STAFF_ROLES)}")
+        return v
+
+
+class CouponCreate(BaseModel):
+    code: str = Field(min_length=2, max_length=50)
+    restaurant_id: Optional[int] = None  # null = platform-wide (Super Admin only)
+    discount_type: str = Field(pattern=r"^(percent|flat)$")
+    discount_value: int = Field(gt=0)
+    min_order_paise: int = Field(default=0, ge=0)
+    max_uses: Optional[int] = Field(default=None, gt=0)
+    valid_from: Optional[datetime] = None
+    valid_until: Optional[datetime] = None
+
+    @field_validator("discount_value")
+    @classmethod
+    def _percent_cap(cls, v, info):
+        if info.data.get("discount_type") == "percent" and v > 100:
+            raise ValueError("percent discount_value must be <= 100")
+        return v
+
+
+class CouponValidateIn(BaseModel):
+    code: str
+    restaurant_id: Optional[int] = None
+    subtotal_paise: int = Field(ge=0)
+
+
+class CouponUpdate(BaseModel):
+    is_active: Optional[bool] = None
+    valid_until: Optional[datetime] = None
+    max_uses: Optional[int] = Field(default=None, gt=0)
+
+
+class CustomerAddressIn(BaseModel):
+    label: Optional[str] = "home"
+    address_line1: Optional[str] = None
+    address_line2: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    pincode: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    is_default: bool = False
+
+
+class CustomerAddressUpdate(BaseModel):
+    label: Optional[str] = None
+    address_line1: Optional[str] = None
+    address_line2: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    pincode: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    is_default: Optional[bool] = None
+
+
+class FavouriteIn(BaseModel):
+    restaurant_id: int
+
+
+class CartSyncItemIn(BaseModel):
+    menu_item_id: int
+    quantity: int = Field(default=1, gt=0)
+    customisations: Optional[Any] = None
+    variant_id: Optional[int] = None
+    addon_ids: Optional[list[int]] = None
+
+
+class CartSyncIn(BaseModel):
+    restaurant_id: int
+    items: Optional[list[CartSyncItemIn]] = None
+
+
+class PasswordResetRequestIn(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetConfirmIn(BaseModel):
+    token: str = Field(min_length=10)
+    new_password: str = Field(min_length=6)
+
+
+class WaitlistIn(BaseModel):
+    email: EmailStr
+    source: str = "homepage"
+
+
+class ReviewReportIn(BaseModel):
+    reason: Optional[str] = None
+
+
+class ReviewModerateIn(BaseModel):
+    is_hidden: bool

@@ -1,0 +1,13 @@
+/* NahiQ brand tokens as CSS variables. Import from a web app's globals.css. */
+:root {
+  --nahiq-primary: #351078;
+  --nahiq-royal: #5725c8;
+  --nahiq-bright: #792eff;
+  --nahiq-orange: #ff6a00;
+  --nahiq-orange-light: #ff914d;
+  --nahiq-lavender: #f3eeff;
+  --nahiq-lavender-light: #e9dfff;
+  --nahiq-text: #21133f;
+  --nahiq-text-secondary: #665b79;
+  --nahiq-border: #e7dff5;
+}

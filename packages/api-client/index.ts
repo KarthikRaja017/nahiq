@@ -1,0 +1,433 @@
+/**
+ * @nahiq/api-client — typed fetch client for the NahiQ FastAPI backend.
+ * Framework-agnostic: used by apps/web, apps/restaurant, apps/admin (and
+ * apps/mobile via its own EXPO_PUBLIC_API_URL). No secrets here.
+ */
+
+export type OrderStatus =
+  | "PENDING_ACCEPTANCE" | "ACCEPTED" | "PREPARING" | "READY"
+  | "COLLECTED" | "REJECTED" | "CANCELLED" | "REFUND_PENDING" | "REFUNDED";
+export type PaymentStatus =
+  | "PENDING" | "AUTHORIZED" | "PAID" | "FAILED"
+  | "REFUND_PENDING" | "PARTIALLY_REFUNDED" | "REFUNDED";
+
+export type Role =
+  | "super_admin" | "city_manager" | "key_account_manager" | "shop_owner" | "customer";
+
+/** The five platform roles (enforced server-side, 2026-12-05). */
+export const ROLES: Role[] = ["super_admin", "city_manager", "key_account_manager", "shop_owner", "customer"];
+export const STAFF_ROLES: Role[] = ["super_admin", "city_manager", "key_account_manager"];
+export const ROLE_LABELS: Record<Role, string> = {
+  super_admin: "Super Admin",
+  city_manager: "City Manager",
+  key_account_manager: "Key Account Manager",
+  shop_owner: "Shop Owner",
+  customer: "Customer",
+};
+export function roleLabel(role: string | null | undefined): string {
+  return (role && ROLE_LABELS[role as Role]) || role || "—";
+}
+export function isStaffRole(role: string | null | undefined): role is Role {
+  return role === "super_admin" || role === "city_manager" || role === "key_account_manager";
+}
+
+export interface User {
+  id: number; email: string; phone?: string | null; role: Role;
+  full_name?: string | null; city_id?: number | null; is_active?: boolean;
+  /** Phase 3 — accepted terms version + timestamp (null for pre-Phase 3 accounts). */
+  terms_version?: string | null; terms_accepted_at?: string | null;
+  created_at?: string | null;
+}
+/** What GET /admin/my-scope returns: the caller's role + scope. */
+export interface MyScope {
+  role: Role; city_id: number | null; city_name: string | null;
+  restaurant_ids: number[] | null; unrestricted: boolean;
+  my_restaurants?: MyRestaurantStatus[];
+}
+export interface City { id: number; name: string; state?: string | null; is_active: boolean; created_at?: string | null }
+export interface StaffUser extends User { city_name?: string | null; restaurant_ids?: number[] }
+export interface KamMapping {
+  id: number; kam_user_id: number; restaurant_id: number;
+  assigned_by?: number | null; is_active: boolean; created_at?: string | null;
+}
+/** Restaurant as the backend actually serialises it (numeric ids). */
+export interface ScopedRestaurant {
+  id: number; owner_id?: number | null; name: string; description?: string | null;
+  cuisine_type?: string | null; city: string; city_id?: number | null;
+  area?: string | null; address?: string | null; phone?: string | null; email?: string | null;
+  image_url?: string | null;
+  is_veg?: boolean; is_verified?: boolean; is_active?: boolean;
+  rating?: number | null; rating_count?: number | null;
+  avg_prep_time_minutes?: number | null;
+  /** Phase 1 compliance. */
+  fssai_license_number?: string | null; fssai_valid_until?: string | null;
+  fssai_document_url?: string | null; gstin?: string | null;
+  verification_status?: "pending" | "approved" | "rejected" | "suspended_fssai_expired" | string;
+  accepts_orders?: boolean; verified_by?: number | null; verified_at?: string | null;
+  rejection_reason?: string | null; fssai_status?: "valid" | "expiring_soon" | "expired" | string;
+  subscription_plan?: string | null;
+  /** Phase 3 — accepted partner-terms version + timestamp. */
+  terms_version?: string | null; terms_accepted_at?: string | null;
+}
+/** Approval status for one of the caller's own restaurants (GET /admin/my-scope). */
+export interface MyRestaurantStatus {
+  id: number; name: string; is_verified: boolean; is_active: boolean;
+  verification_status: string; rejection_reason?: string | null;
+  fssai_valid_until?: string | null; fssai_status?: string;
+}
+export interface AnalyticsRestaurantRow {
+  restaurant_id: number; total_orders: number; paid_orders: number;
+  revenue_paise: number; avg_order_value_paise: number; cancellations: number;
+  daily_sales: { date: string; orders: number; sales_paise: number }[];
+  popular_items: { item_name: string; quantity: number; sales_paise: number }[];
+}
+export interface AnalyticsByRestaurantRow {
+  restaurant_id: number; name: string; city?: string | null; area?: string | null;
+  total_orders: number; paid_orders: number; revenue_paise: number;
+  avg_order_value_paise: number; cancellations: number;
+  completion_rate: number; repeat_customers: number;
+}
+export interface AnalyticsOverview {
+  scope: MyScope; total_orders: number; total_revenue_paise: number;
+  total_cancellations: number; restaurants: AnalyticsRestaurantRow[];
+  by_restaurant?: AnalyticsByRestaurantRow[];
+  by_area?: { city?: string | null; area?: string | null; total_orders: number; paid_orders: number; revenue_paise: number; avg_order_value_paise: number; cancellations: number }[];
+  by_city?: { city?: string | null; total_orders: number; paid_orders: number; revenue_paise: number; avg_order_value_paise: number; cancellations: number }[];
+  daily_series?: { date: string; orders: number; revenue_paise: number }[];
+  filtered?: { total_orders: number; paid_orders: number; revenue_paise: number; avg_order_value_paise: number; cancellations: number; completion_rate: number; repeat_customers: number };
+}
+export interface AdminOverview {
+  scope: MyScope; users: number | null; restaurants: number;
+  pending_restaurants: number; orders: number; revenue_paise: number;
+}
+export interface RestaurantCreateInput {
+  name: string; description?: string; cuisine_type?: string; city: string;
+  area?: string; address?: string; phone?: string; email?: string;
+  image_url?: string;
+  is_veg?: boolean; avg_prep_time_minutes?: number;
+  slot_duration_minutes?: number; default_slot_capacity?: number;
+  fssai_license_number: string; fssai_valid_until: string;
+  fssai_document_url?: string; gstin?: string;
+  /** Phase 3 — partner-terms acceptance, required on onboarding. */
+  terms_accepted?: boolean;
+}
+export interface Restaurant {
+  id: string; name: string; slug: string; description?: string | null;
+  city: string; area?: string | null; address?: string | null;
+  cuisines: string[]; rating?: number | null; is_open: boolean;
+  accepts_orders: boolean; avg_pickup_minutes?: number | null;
+  logo_url?: string | null; cover_url?: string | null;
+}
+export interface MenuItem {
+  id: string; category_id?: string | null; name: string; description?: string | null;
+  price_paise: number; is_veg: boolean; is_available: boolean;
+  image_url?: string | null; prep_minutes?: number | null;
+}
+
+/** A restaurant with server-computed location fields (Milestone 4). */
+export interface NearbyRestaurant extends Restaurant {
+  latitude?: number | null; longitude?: number | null;
+  distance_km: number; eta_minutes: number;
+  pickup_available_today: boolean;
+}
+export interface NearbyResponse {
+  location: { latitude: number; longitude: number };
+  radius_km: number; count: number; restaurants: NearbyRestaurant[];
+}
+export interface AlongRouteResponse {
+  origin: { latitude: number; longitude: number };
+  destination: { latitude: number; longitude: number };
+  corridor_km: number; mode: "osrm" | "straight_line";
+  route_distance_km: number; route_duration_minutes: number;
+  route_geometry: [number, number][];
+  count: number;
+  restaurants: (NearbyRestaurant & {
+    distance_from_route_km: number; distance_along_route_km: number;
+  })[];
+}
+export interface PickupSlot { id: string; date: string; start_time: string; end_time: string; capacity: number; remaining: number }
+export interface OrderItem { menu_item_id: string; name: string; quantity: number; unit_price_paise: number; customisations?: Record<string, unknown> | null }
+export interface Order {
+  id: string; order_number: string; restaurant_id: string; outlet_id?: string | null;
+  status: OrderStatus; payment_status: PaymentStatus;
+  subtotal_paise?: number; discount_paise?: number; coupon_code?: string | null;
+  total_paise: number; pickup_slot_id?: string | null; pickup_otp?: string | null;
+  created_at: string;
+}
+export interface SubscriptionPlan {
+  id: string; name: string; code?: string; price_paise: number;
+  monthly_price_paise?: number; annual_price_paise?: number;
+  is_recommended?: boolean; entitlements?: Record<string, unknown>;
+  interval: string; features: string[];
+}
+/** A restaurant subscription (Phase 2 billing). */
+export interface Subscription {
+  id: number; restaurant_id: number; restaurant_name?: string | null;
+  plan_id: number; plan?: SubscriptionPlan | null; effective_plan?: string | null;
+  status: string; billing_cycle: string; outlet_count_at_billing: number;
+  discount_percent: number; is_founding_offer: boolean;
+  founding_slot_number?: number | null; trial_ends_at?: string | null;
+  price_locked_until?: string | null; current_period_start?: string | null;
+  current_period_end?: string | null; cancel_at_period_end: boolean;
+  auto_renew?: boolean; started_at?: string | null; ends_at?: string | null;
+  founding_trial_active?: boolean; outlet_count?: number;
+  pricing?: {
+    unit_price_paise: number; discounted_unit_price_paise: number;
+    outlet_count: number; discount_percent: number; subtotal_paise: number;
+    cgst_paise: number; sgst_paise: number; igst_paise: number;
+    tax_paise: number; total_paise: number; billing_cycle: string;
+  };
+  invoice_id?: number | null; invoice_number?: string | null;
+}
+export interface FoundingStatus { claimed: number; remaining: number; is_available: boolean; limit: number }
+/** Phase 4 — hours / availability / staff / coupons / customer. */
+export interface RestaurantHour { day_of_week: number; open_time: string; close_time: string; is_closed: boolean }
+export interface HoursResponse {
+  restaurant_id: number; hours: RestaurantHour[];
+  availability: { restaurant_id: number; is_open: boolean; busy_mode: boolean; accepts_orders: boolean };
+}
+export interface AvailabilityPatch {
+  is_open?: boolean; busy_mode?: boolean;
+  slot_overrides?: { day_of_week?: number | null; slot_start?: string | null; capacity: number }[];
+}
+export interface RestaurantStaffMember {
+  id: number; restaurant_id: number; user_id: number; email?: string | null;
+  full_name?: string | null; role: string; is_active: boolean; created_account?: boolean;
+}
+export interface ItemVariant { id: number; menu_item_id: number; name: string; price_delta_paise: number; is_available: boolean }
+export interface ItemAddon { id: number; menu_item_id: number; name: string; price_paise: number; is_available: boolean }
+export interface Coupon {
+  id: number; code: string; restaurant_id?: number | null; discount_type: "percent" | "flat";
+  discount_value: number; min_order_paise: number; max_uses?: number | null; used_count: number;
+  valid_from?: string | null; valid_until?: string | null; is_active: boolean;
+}
+export interface CouponValidation {
+  valid: boolean; code: string; restaurant_id?: number | null;
+  discount_type: "percent" | "flat"; discount_value: number; discount_paise: number; min_order_paise: number;
+}
+export interface CartResponse {
+  id?: number | null; user_id: number; restaurant_id?: number | null; status: string;
+  items: { id?: number; menu_item_id: number; quantity: number; customisations?: unknown; unit_price_paise?: number | null }[];
+}
+export interface CustomerAddress {
+  id: number; label?: string | null; address_line1?: string | null; address_line2?: string | null;
+  city?: string | null; state?: string | null; pincode?: string | null;
+  latitude?: number | null; longitude?: number | null; is_default: boolean;
+}
+export interface FavouriteRestaurant {
+  restaurant_id: number; name: string; city?: string | null; area?: string | null;
+  cuisine_type?: string | null; image_url?: string | null; rating?: number | null; is_veg?: boolean;
+}
+export interface ReviewOut {
+  id: number; order_id: number; restaurant_id: number; user_id: number; rating: number;
+  comment?: string | null; is_flagged: boolean; is_hidden: boolean; reported_count: number; created_at?: string | null;
+}
+export interface Invoice {
+  id: number; invoice_number: string; invoice_type: "order" | "subscription";
+  order_id?: number | null; subscription_id?: number | null; restaurant_id: number;
+  seller_name?: string | null; seller_gstin?: string | null; seller_fssai?: string | null;
+  buyer_name?: string | null; buyer_phone?: string | null;
+  subtotal_paise: number; cgst_paise: number; sgst_paise: number; igst_paise: number;
+  platform_fee_paise: number; total_paise: number; payment_reference?: string | null;
+  issued_at?: string | null; financial_year?: string | null;
+  line_items: { description: string; quantity: number; unit_price_paise: number; amount_paise: number }[];
+}
+
+export class ApiError extends Error {
+  status: number;
+  detail: unknown;
+  constructor(status: number, detail: unknown) {
+    super(typeof detail === "string" ? detail : `Request failed (${status})`);
+    this.status = status; this.detail = detail;
+  }
+}
+
+export interface ClientOptions { baseUrl?: string; getToken?: () => string | null }
+
+export function createClient(opts: ClientOptions = {}) {
+  const baseUrl = (opts.baseUrl ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
+  let token: string | null = null;
+  const getToken = () => token ?? opts.getToken?.() ?? null;
+
+  async function req<T>(path: string, init: RequestInit = {}, idempotencyKey?: string): Promise<T> {
+    const headers: Record<string, string> = { "Content-Type": "application/json", ...(init.headers as Record<string, string>) };
+    const t = getToken();
+    if (t) headers.Authorization = `Bearer ${t}`;
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+    const res = await fetch(`${baseUrl}/api/v1${path}`, { ...init, headers });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(res.status, body?.detail ?? body);
+    return body as T;
+  }
+
+  async function getInvoiceHtml(path: string): Promise<string> {
+    const headers: Record<string, string> = {};
+    const t = getToken();
+    if (t) headers.Authorization = `Bearer ${t}`;
+    const res = await fetch(`${baseUrl}/api/v1${path}`, { headers });
+    if (!res.ok) throw new ApiError(res.status, await res.text().catch(() => "Invoice unavailable"));
+    return res.text();
+  }
+
+  return {
+    setToken(next: string | null) { token = next; },
+    health: () => req<{ status: string }>("/health"),
+    login: (email: string, password: string) =>
+      req<{ access_token: string; user: User }>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+    register: (payload: { email: string; phone?: string; password: string; full_name?: string; role?: string; terms_accepted?: boolean }) =>
+      req<{ access_token: string; user: User }>("/auth/register", { method: "POST", body: JSON.stringify(payload) }),
+    requestOtp: (phone: string) => req<{ sent: boolean; demo_code?: string }>("/auth/otp/request", { method: "POST", body: JSON.stringify({ phone }) }),
+    verifyOtp: (phone: string, code: string) =>
+      req<{ access_token: string; user: User }>("/auth/otp/verify", { method: "POST", body: JSON.stringify({ phone, code }) }),
+    listRestaurants: (params: Record<string, string> = {}) => {
+      const q = new URLSearchParams(params).toString();
+      return req<Restaurant[]>(`/restaurants${q ? `?${q}` : ""}`);
+    },
+    /** Restaurants near a point, nearest first (default radius 4 km). */
+    nearbyRestaurants: (lat: number, lng: number, radiusKm = 4) =>
+      req<NearbyResponse>(`/restaurants/nearby?lat=${lat}&lng=${lng}&radius_km=${radiusKm}`),
+    /** Restaurants along the route origin → destination. */
+    restaurantsAlongRoute: (originLat: number, originLng: number,
+                            destLat: number, destLng: number, corridorKm = 1) =>
+      req<AlongRouteResponse>(
+        `/restaurants/along-route?origin_lat=${originLat}&origin_lng=${originLng}` +
+        `&dest_lat=${destLat}&dest_lng=${destLng}&corridor_km=${corridorKm}`),
+    getRestaurant: (id: string) => req<Restaurant & { menu: MenuItem[] }>(`/restaurants/${id}`),
+    listPickupSlots: (restaurantId: string, date: string) =>
+      req<PickupSlot[]>(`/pickup/slots?restaurant_id=${restaurantId}&date=${date}`),
+    createOrder: (payload: Record<string, unknown>, idempotencyKey: string) =>
+      req<Order>("/orders", { method: "POST", body: JSON.stringify(payload) }, idempotencyKey),
+    getOrder: (id: string) => req<Order>(`/orders/${id}`),
+    listOrders: (params: Record<string, string> = {}) => {
+      const q = new URLSearchParams(params).toString();
+      return req<Order[]>(`/orders${q ? `?${q}` : ""}`);
+    },
+    updateOrderStatus: (id: string, status: OrderStatus, reason?: string) =>
+      req<Order>(`/orders/${id}/status`, { method: "PATCH", body: JSON.stringify({ status, reason }) }),
+    verifyPickup: (id: string, otp: string) =>
+      req<Order>(`/orders/${id}/pickup-verify`, { method: "POST", body: JSON.stringify({ otp }) }),
+    listPlans: () => req<SubscriptionPlan[]>("/subscriptions/plans"),
+    foundingStatus: () => req<FoundingStatus>("/subscriptions/founding-status"),
+    subscribe: (payload: { restaurant_id: number; plan_code: string; billing_cycle?: string }) =>
+      req<Subscription>("/subscriptions/subscribe", { method: "POST", body: JSON.stringify(payload) }),
+    getRestaurantSubscription: (restaurantId: string | number) =>
+      req<Subscription>(`/subscriptions/restaurant/${restaurantId}`),
+    listSubscriptions: () => req<Subscription[]>("/subscriptions"),
+    renewSubscription: (id: number | string) =>
+      req<Subscription>(`/subscriptions/${id}/renew`, { method: "POST" }),
+    cancelSubscription: (id: number | string) =>
+      req<Subscription>(`/subscriptions/${id}/cancel`, { method: "POST" }),
+    changePlan: (id: number | string, payload: { plan_code: string; billing_cycle?: string }) =>
+      req<Subscription>(`/subscriptions/${id}/change-plan`, { method: "POST", body: JSON.stringify(payload) }),
+    checkEntitlement: (restaurantId: number | string, feature: string) =>
+      req<{ restaurant_id: number; feature: string; allowed: boolean; reason?: string | null; effective_plan?: string | null }>(
+        `/subscriptions/entitlements?restaurant_id=${restaurantId}&feature=${feature}`),
+    listInvoices: (restaurantId?: number | string) =>
+      req<Invoice[]>(`/subscriptions/invoices${restaurantId ? `?restaurant_id=${restaurantId}` : ""}`),
+    getOrderInvoice: (orderId: string | number) => req<Invoice>(`/orders/${orderId}/invoice`),
+    /** Printable invoice HTML (fetched as text — the JSON `req` cannot). */
+    getInvoiceHtml,
+    getOrderInvoiceHtml: (orderId: string | number) => getInvoiceHtml(`/orders/${orderId}/invoice/html`),
+    getSubscriptionInvoiceHtml: (invoiceId: number | string) =>
+      getInvoiceHtml(`/subscriptions/invoices/${invoiceId}/html`),
+    getMe: () => req<User>("/auth/me"),
+    getMyScope: () => req<MyScope>("/admin/my-scope"),
+    myRestaurants: () => req<ScopedRestaurant[]>("/admin/my-restaurants"),
+    createRestaurant: (payload: RestaurantCreateInput) =>
+      req<ScopedRestaurant>("/restaurants", { method: "POST", body: JSON.stringify(payload) }),
+    listCities: () => req<City[]>("/admin/cities"),
+    getCity: (id: number) => req<City>(`/admin/cities/${id}`),
+    createCity: (payload: { name: string; state?: string }) =>
+      req<City>("/admin/cities", { method: "POST", body: JSON.stringify(payload) }),
+    listStaff: () => req<StaffUser[]>("/admin/staff"),
+    createStaff: (payload: { email: string; password: string; full_name?: string; phone?: string; role: "city_manager" | "key_account_manager" | "super_admin"; city_id?: number }) =>
+      req<StaffUser>("/admin/staff", { method: "POST", body: JSON.stringify(payload) }),
+    listKamMappings: (params: { kam_user_id?: number; restaurant_id?: number } = {}) => {
+      const q = new URLSearchParams(Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)]))).toString();
+      return req<KamMapping[]>(`/admin/kam-mappings${q ? `?${q}` : ""}`);
+    },
+    createKamMapping: (payload: { kam_user_id: number; restaurant_id: number }) =>
+      req<KamMapping>("/admin/kam-mappings", { method: "POST", body: JSON.stringify(payload) }),
+    deleteKamMapping: (id: number) =>
+      req<{ removed: boolean; id: number }>(`/admin/kam-mappings/${id}`, { method: "DELETE" }),
+    analyticsOverview: (params: Record<string, string> = {}) => {
+      const q = new URLSearchParams(params).toString();
+      return req<AnalyticsOverview>(`/analytics/overview${q ? `?${q}` : ""}`);
+    },
+    /** All-restaurants view with Phase 1 filters (admin). */
+    adminRestaurants: (params: Record<string, string> = {}) => {
+      const q = new URLSearchParams(params).toString();
+      return req<ScopedRestaurant[]>(`/admin/restaurants${q ? `?${q}` : ""}`);
+    },
+    setRestaurantActive: (id: string | number, is_active: boolean) =>
+      req<ScopedRestaurant>(`/admin/restaurants/${id}/active`, { method: "PATCH", body: JSON.stringify({ is_active }) }),
+    /** FSSAI renewal — back to the re-verification queue. */
+    renewFssai: (id: string | number, payload: { fssai_valid_until: string; fssai_document_url?: string; fssai_license_number?: string }) =>
+      req<ScopedRestaurant>(`/restaurants/${id}/fssai`, { method: "PATCH", body: JSON.stringify(payload) }),
+    /** Signed upload: {signed_url, path, public_url} or 503 when unconfigured. */
+    signUpload: (payload: { restaurant_id: number; kind: "menu" | "logo" | "cover" | "fssai"; filename: string; content_type: string; size_bytes: number }) =>
+      req<{ signed_url: string; path: string; public_url: string; bucket: string }>("/uploads/sign", { method: "POST", body: JSON.stringify(payload) }),
+    adminOverview: () => req<AdminOverview>("/admin/overview"),
+    adminAuditLogs: () => req<Record<string, unknown>[]>("/admin/audit-logs"),
+    adminPendingRestaurants: () => req<ScopedRestaurant[]>("/admin/restaurants/pending"),
+    verifyRestaurant: (id: string | number, approved: boolean, rejection_reason?: string) =>
+      req<ScopedRestaurant>(`/admin/restaurants/${id}/verify`, { method: "PATCH", body: JSON.stringify({ approved, rejection_reason }) }),
+    restaurantAnalytics: (id: string | number) => req<Record<string, unknown>>(`/analytics/restaurant/${id}`),
+    // ---- Phase 4: hours / availability / staff / coupons / customer ----
+    getRestaurantHours: (id: string | number) => req<HoursResponse>(`/restaurants/${id}/hours`),
+    updateRestaurantHours: (id: string | number, hours: RestaurantHour[]) =>
+      req<HoursResponse>(`/restaurants/${id}/hours`, { method: "PUT", body: JSON.stringify({ hours }) }),
+    updateAvailability: (id: string | number, payload: AvailabilityPatch) =>
+      req<HoursResponse>(`/restaurants/${id}/availability`, { method: "PATCH", body: JSON.stringify(payload) }),
+    listRestaurantStaff: (id: string | number) => req<RestaurantStaffMember[]>(`/restaurants/${id}/staff`),
+    inviteRestaurantStaff: (id: string | number, payload: { email: string; full_name?: string; phone?: string; role: string }) =>
+      req<RestaurantStaffMember>(`/restaurants/${id}/staff/invite`, { method: "POST", body: JSON.stringify(payload) }),
+    updateRestaurantStaff: (id: string | number, userId: number, payload: { role?: string; is_active?: boolean }) =>
+      req<RestaurantStaffMember>(`/restaurants/${id}/staff/${userId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+    removeRestaurantStaff: (id: string | number, userId: number) =>
+      req<{ removed: boolean }>(`/restaurants/${id}/staff/${userId}`, { method: "DELETE" }),
+    listVariants: (menuItemId: number | string) => req<ItemVariant[]>(`/menu-items/${menuItemId}/variants`),
+    createVariant: (menuItemId: number | string, payload: { name: string; price_delta_paise?: number; is_available?: boolean }) =>
+      req<ItemVariant>(`/menu-items/${menuItemId}/variants`, { method: "POST", body: JSON.stringify(payload) }),
+    deleteVariant: (id: number | string) => req<{ deleted: boolean }>(`/variants/${id}`, { method: "DELETE" }),
+    listAddons: (menuItemId: number | string) => req<ItemAddon[]>(`/menu-items/${menuItemId}/addons`),
+    createAddon: (menuItemId: number | string, payload: { name: string; price_paise?: number; is_available?: boolean }) =>
+      req<ItemAddon>(`/menu-items/${menuItemId}/addons`, { method: "POST", body: JSON.stringify(payload) }),
+    deleteAddon: (id: number | string) => req<{ deleted: boolean }>(`/addons/${id}`, { method: "DELETE" }),
+    validateCoupon: (payload: { code: string; restaurant_id?: number | string; subtotal_paise: number }) =>
+      req<CouponValidation>("/coupons/validate", { method: "POST", body: JSON.stringify(payload) }),
+    listCoupons: (restaurantId?: number | string) =>
+      req<Coupon[]>(`/coupons${restaurantId ? `?restaurant_id=${restaurantId}` : ""}`),
+    createCoupon: (payload: { code: string; restaurant_id?: number; discount_type: "percent" | "flat"; discount_value: number; min_order_paise?: number; max_uses?: number; valid_from?: string; valid_until?: string }) =>
+      req<Coupon>("/coupons", { method: "POST", body: JSON.stringify(payload) }),
+    getMyCart: () => req<CartResponse>("/carts/me"),
+    syncMyCart: (payload: { restaurant_id: number | string; items?: { menu_item_id: number | string; quantity: number; customisations?: unknown; variant_id?: number; addon_ids?: number[] }[] }) =>
+      req<CartResponse>("/carts/me", { method: "POST", body: JSON.stringify(payload) }),
+    clearMyCart: () => req<{ cleared: boolean }>("/carts/me", { method: "DELETE" }),
+    listMyAddresses: () => req<CustomerAddress[]>("/customers/me/addresses"),
+    createMyAddress: (payload: Omit<CustomerAddress, "id">) =>
+      req<CustomerAddress>("/customers/me/addresses", { method: "POST", body: JSON.stringify(payload) }),
+    updateMyAddress: (id: number, payload: Partial<CustomerAddress>) =>
+      req<CustomerAddress>(`/customers/me/addresses/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+    deleteMyAddress: (id: number) =>
+      req<{ deleted: boolean }>(`/customers/me/addresses/${id}`, { method: "DELETE" }),
+    listMyFavourites: () => req<FavouriteRestaurant[]>("/customers/me/favourites"),
+    addMyFavourite: (restaurant_id: number | string) =>
+      req<{ favourited: boolean }>(`/customers/me/favourites`, { method: "POST", body: JSON.stringify({ restaurant_id }) }),
+    removeMyFavourite: (restaurant_id: number | string) =>
+      req<{ removed: boolean }>(`/customers/me/favourites/${restaurant_id}`, { method: "DELETE" }),
+    deleteMyAccount: () =>
+      req<{ deleted: boolean; message: string }>("/customers/me", { method: "DELETE" }),
+    logout: () => req<{ logged_out: boolean }>("/auth/logout", { method: "POST" }),
+    requestPasswordReset: (email: string) =>
+      req<{ message: string }>("/auth/password-reset/request", { method: "POST", body: JSON.stringify({ email }) }),
+    confirmPasswordReset: (token: string, new_password: string) =>
+      req<{ message: string }>("/auth/password-reset/confirm", { method: "POST", body: JSON.stringify({ token, new_password }) }),
+    reportReview: (id: number | string, reason?: string) =>
+      req<ReviewOut>(`/reviews/${id}/report`, { method: "POST", body: JSON.stringify({ reason }) }),
+    joinWaitlist: (email: string, source = "homepage") =>
+      req<{ ok: boolean; message: string }>("/waitlist", { method: "POST", body: JSON.stringify({ email, source }) }),
+  };
+}
+
+export type ApiClient = ReturnType<typeof createClient>;

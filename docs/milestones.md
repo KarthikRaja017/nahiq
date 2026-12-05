@@ -1,0 +1,301 @@
+# NahiQ — Milestones
+
+## Milestone 1 — Requirements, flows, design system, architecture ✅ DONE
+- `docs/PRD.md` — product, business model, journeys, state machines.
+- `docs/architecture.md` — system diagram, backend layering, auth, pickup
+  engine, payments, environments.
+- `packages/design-system` — brand tokens (purple #351078/#5725C8/#792EFF,
+  orange #FF6A00/#FF914D, lavender #F3EEFF/#E9DFFF, text #21133F/#665B79),
+  Metropolis, order/payment status metadata, `currency()` helper.
+- `packages/api-client` — typed fetch client (auth, restaurants, slots,
+  orders, pickup-verify, plans, admin, analytics).
+
+## Milestone 2 — Database schema, migrations, authentication, permissions ✅ DONE
+- `db/migrations/001_init.sql` + `002_pickup.sql` — all 40 tables (users,
+  roles, sessions, customer profiles/addresses/favourites, restaurants,
+  outlets, restaurant users/documents/hours, menu categories/items/variants/
+  addons/customisation groups, pickup slots/capacity/reservations/tokens/
+  verifications, carts, orders + snapshots + status history, payments/
+  transactions/refunds, subscription plans/subscriptions/invoices, reviews/
+  ratings, notifications/preferences, support tickets, audit logs, platform
+  settings). FKs, unique constraints, indexes, timestamps, soft deletes.
+- `db/seed.sql` + `POST /api/v1/seed` — 3 Chennai restaurants with menus;
+  plans Starter ₹199 / Growth ₹399 / Premium ₹699 as data rows.
+- Backend auth: register/login, bcrypt, JWT (local dev; Supabase JWT switch
+  documented), demo OTP, RBAC + restaurant-scope dependency (tested:
+  restaurant A cannot touch restaurant B).
+- **Caveat (superseded by Milestone 2.1):** at Milestone 2 time the migrations
+  had been reviewed, not executed against live Postgres. The live database
+  is now Supabase Postgres (transaction pooler, port 6543) — apply
+  `db/migrations/*.sql` in order `001` → `002` → `003_roles` →
+  `004_compliance_and_billing` → `005_geo` → `006_pricing_billing` →
+  `007_terms` → `008_phase4` → `009_otp`, then `db/seed.sql`, in the
+  Supabase SQL Editor before pointing the backend at Postgres
+  (see `db/README.md`).
+
+## Milestone 2.1 — Role model rework (five roles, server-side scope) ✅ DONE
+- Backend (already done, 14 pytest passing — `backend/tests/test_roles.py`):
+  exactly five roles — `super_admin`, `city_manager`, `key_account_manager`,
+  `shop_owner`, `customer` — enforced in `backend/app/core/deps.py`
+  (`visible_restaurant_ids`, `require_staff`, `require_super_admin`,
+  `can_access_restaurant`); `db/migrations/003_roles.sql` adds `cities`,
+  `kam_restaurant_mappings`, `users.city_id`, `restaurants.city_id` and
+  replaces the old `users.role` CHECK constraint. New endpoints:
+  `GET /admin/my-scope`, `GET /admin/my-restaurants`, `GET /admin/overview`,
+  `GET /admin/audit-logs` (Super Admin only), `GET /admin/restaurants/pending`,
+  `GET/POST /admin/cities` (Super Admin only), `GET/POST /admin/staff`
+  (Super Admin only; `city_id` required for a City Manager),
+  `GET/POST/DELETE /admin/kam-mappings` (Super Admin only),
+  `GET /analytics/overview` (staff only), `PATCH /admin/restaurants/{id}/verify`
+  (Super Admin anywhere; City Manager in own city; KAM 403),
+  `POST /restaurants` (Super Admin, KAM auto-mapped, shop owner; City
+  Manager 403), `POST /auth/register` (only `customer`/`shop_owner`
+  self-register, plus first-Super-Admin bootstrap).
+- `packages/api-client`: `Role` union, `ROLE_LABELS`, `STAFF_ROLES`,
+  `isStaffRole()`, `User.city_id`, `MyScope`, `City`, `StaffUser`,
+  `KamMapping`, `ScopedRestaurant`, `AnalyticsOverview`, `AdminOverview`,
+  typed helpers for all the endpoints above. Existing helpers unchanged.
+- `apps/admin`: role-aware Shell — nav filtered from `GET /admin/my-scope`,
+  header badge shows the role label (+ city), shop owners/customers get a
+  clear redirect message. New pages: `/cities` (list + create),
+  `/staff` (list + create staff, map/unmap restaurants to KAMs), `/kam`
+  (KAM dashboard: mapped restaurants + analytics + onboarding form),
+  `/analytics` (scoped totals + per-restaurant rows), `/onboard`;
+  `/roles` is now the read-only five-role matrix (links to `/staff`, no stub
+  edit button); Overview/Restaurants/Verification/Orders now use the real
+  scoped payloads; backend 403s surface as "outside your scope".
+- `apps/restaurant`: confirmed as the Shop Owner surface — Shell + login admit
+  only `shop_owner` (Super Admin enters a read-only support view with a
+  banner; write calls refuse while it is set); other roles are pointed to
+  the admin app / mobile app. Dashboard scopes itself via
+  `GET /admin/my-scope`; onboarding self-registers a guest shop owner
+  before creating the restaurant. Login hint lists the three shop-owner
+  demo logins.
+- Database: the live database for ALL NahiQ platforms is Supabase Postgres
+  via the transaction pooler (port 6543) — `DATABASE_URL` in `backend/.env`
+  (placeholder only in `backend/.env.example`). SQLite is the local-dev
+  default only. Migrations run in order `001` → `002` → `003_roles` →
+  `004_compliance_and_billing` → `005_geo` → `006_pricing_billing` →
+  `007_terms` → `008_phase4` → `009_otp` → `seed.sql`; 003 must run before
+  the seed (it replaces the old `users.role` CHECK constraint).
+  See `db/README.md`.
+
+### Scope matrix (role × capability)
+| Capability | Super Admin | City Manager | KAM | Shop Owner | Customer |
+|---|---|---|---|---|---|
+| Admin app (`apps/admin`) | ✓ all | ✓ own city | ✓ mapped only | — (Restaurant Portal) | — (mobile app) |
+| Restaurant Portal (`apps/restaurant`) | Support view (read-only) | — | — | ✓ own restaurants | — |
+| Mobile app (order) | — | — | — | — | ✓ |
+| Onboard restaurants | ✓ | — | ✓ (auto-mapped) | ✓ (self, own) | — |
+| Verify restaurants | ✓ anywhere | ✓ own city only | — | — | — |
+| Create staff / cities / KAM mappings | ✓ | — | — | — | — |
+| View audit log | ✓ | — | — | — | — |
+| View scoped orders & analytics | ✓ all | ✓ own city | ✓ mapped only | ✓ own restaurants | Own orders only |
+| Self-register | First one only (bootstrap) | — | — | ✓ | ✓ |
+
+### Demo logins (all password `demo1234`, seeded by `POST /api/v1/seed`)
+| Role | Email | Scope |
+|---|---|---|
+| Super Admin | `dev@nahiq.demo` | Platform-wide |
+| City Manager | `manager.chennai@nahiq.demo` | Chennai |
+| Key Account Manager | `kam.chennai@nahiq.demo` | Annam Veg + Buhari Biryani only |
+| Shop Owner | `owner@nahiq.demo` | Annam Veg + Buhari Biryani |
+| Shop Owner | `owner.dosa@nahiq.demo` | Dosa Junction |
+| Shop Owner | `owner.anbu@nahiq.demo` | Anbu Tiffin Centre, Coimbatore |
+| Customer | `customer@nahiq.demo` | Own orders only |
+
+## Milestone 3 — Restaurant onboarding & menu management ✅ DONE (foundation)
+- `apps/restaurant`: 12-step onboarding wizard (localStorage progress, submits
+  to `POST /restaurants`), dashboard, live order management with
+  state-machine-legal actions, KDS board, menu CRUD, availability settings,
+  analytics (Recharts), subscription + staff pages.
+- `apps/admin`: overview, restaurant table, verification queue (approve/reject),
+  customers (derived, labelled), orders, subscriptions, promotions (local
+  stub), audit log, roles matrix.
+- `apps/mobile`: full route tree (splash → onboarding → location → auth →
+  home/search/restaurant/cart/checkout/orders/profile), guest browsing, demo
+  OTP, customisation sheet, single-restaurant cart, slot picker, idempotent
+  checkout, pickup QR + OTP, reorder, ratings.
+- `apps/web`: marketing site copied intact (Home / About / For Restaurants,
+  working `/api/notify` launch list).
+- **Known gaps (labelled in-app/README):** availability + staff + promotions
+  save locally only (no backend endpoints yet); menu customisation groups are
+  local-only in the portal and client-side in mobile (server must honour
+  variant/add-on deltas — see API gaps below); admin customers page derives
+  from orders (no customer endpoint, orders carry no customer id); order
+  payloads carry no itemised lines for receipts; no coupon/reviews/account-
+  deletion endpoints yet.
+
+## Milestone 4 — Location-based discovery (Zomato/Swiggy-style) ✅ DONE
+- Backend (`backend/app/services/geo_service.py`, `backend/app/routers/discovery.py`):
+  Haversine distance + ETA (distance ÷ 25 km/h city speed, min 5 min) computed
+  server-side; `GET /restaurants/nearby` (default 4 km radius, nearest first)
+  and `GET /restaurants/along-route` (OSRM road route when reachable, straight-line
+  corridor fallback, `mode` reported, `route_geometry` polyline returned).
+  Only verified + active restaurants with coordinates appear; open/closed from
+  `restaurant_hours` (IST). `db/migrations/005_geo.sql` adds geo indexes and
+  backfills coordinates; seed now has 8 restaurants (7 in Chennai) with real
+  coordinates. `GET /restaurants` also returns derived `is_open` /
+  `accepts_orders` / `cuisines` (the mobile app already expected them).
+- Mobile (`apps/mobile`): GPS permission flow + manual area pick in
+  `src/store/location.ts` (persisted); Home "Near you — within 4 km" section
+  with 2/4/8 km radius chips; Map tab with OpenStreetMap/Leaflet pins (WebView —
+  react-native-maps was deliberately avoided: it needs a native dev build);
+  Route Planner screen (origin = current location or area, destination = area,
+  corridor chips, route polyline + "N restaurants along this route").
+- Tests: `backend/tests/test_geo.py` — 8 tests (Haversine, ETA, 4 km filter,
+  radius sort, invalid coords, route corridor, unverified exclusion). Full
+  suite: 22 passed. Live check: nearby 4 km from T. Nagar → 3 restaurants;
+  T. Nagar → Anna Nagar route → OSRM, 9.09 km / 11 min, 3 restaurants on it.
+- Still open in discovery: dish-level search, saved-locations sync, Google
+  Maps (needs a `GOOGLE_MAPS_API_KEY` if the team wants it later).
+
+## Phase 3 — Legal suite ✅ DONE
+
+> **⚠️ Legal-counsel review required before public launch.** Every legal page
+> carries the header note “Draft — have reviewed by Indian legal counsel
+> before public launch.” The Grievance Officer contact details are
+> placeholders marked [TO BE FILLED] and must be completed by the team.
+> Nothing in Phase 3 is legal advice.
+
+- `apps/web`: real legal pages (not placeholders) — `/terms` (Customer Terms
+  of Service), `/partner-terms` (Restaurant Partner Terms & Subscription
+  Agreement), `/privacy` (Privacy Policy, DPDP Act 2023), `/refund-policy`
+  (Refund/Cancellation Policy) — sharing `components/legal/LegalPage.tsx`
+  (draft-review banner, version 1.0, governing law India). Footer Legal
+  links now point at all four pages. Content covers: NahiQ as pickup-first
+  facilitator (restaurant responsible for food quality, allergens, FSSAI);
+  ₹0 platform fee / 0% commission, menu prices + GST, payment authorisation
+  & gateway terms; pickup-slot reservation, OTP/QR handover, late/no-show
+  holding (up to 30 min) & forfeiture; free cancellation before acceptance,
+  post-acceptance/rejection refunds via gateway within 5–7 business days;
+  FSSAI obligations + automatic suspension on expiry; subscription billing
+  (Starter ₹299 / Growth ₹599 / Pro ₹999, monthly/annual, multi-outlet
+  discounts, Founding 50 60-day trial + 12-month price lock), advance
+  billing, auto-renewal, 7-day failed-payment grace period then
+  downgrade/suspension, no refund of partial cycles (except
+  statutory/defect cases), gateway charges disclosure; order SLA (acceptance
+  timeout, accurate prep time, honouring reserved slots); suspension,
+  prohibited conduct, IP, limitation of liability; Grievance Officer (IT
+  Rules 2021 / Consumer Protection E-Commerce Rules 2020) with [TO BE
+  FILLED] placeholders; DPDP Act 2023 data collection (OTP/phone, location),
+  retention, account-deletion right.
+- `apps/mobile`: `app/terms.tsx` and `app/privacy.tsx` expanded from
+  4-paragraph placeholders into the full Customer Terms / DPDP privacy
+  policy (condensed but complete); new `app/refund-policy.tsx`; linked from
+  Profile (Support & legal) and Help. Mobile register now has a terms
+  checkbox (links to Terms/Privacy) and sends `terms_accepted: true`.
+- `apps/restaurant`: onboarding step 11 (“Terms”) now links the Partner
+  Terms (nahiq.in/partner-terms, version 1.0) with a checkbox required
+  before submit; submit sends `terms_accepted: true` on both the
+  shop-owner registration and the restaurant creation.
+- Backend + DB: `db/migrations/007_terms.sql` adds nullable `terms_version`
+  VARCHAR + `terms_accepted_at` TIMESTAMP to `users` and `restaurants`;
+  `CURRENT_TERMS_VERSION = "1.0"` in `backend/app/core/config.py`;
+  `POST /auth/register` and `POST /restaurants` accept
+  `terms_accepted: true`, reject without it (400 — after the role/scope
+  checks, so forbidden-role/scope attempts still 403), and stamp the
+  version + timestamp (exposed in `user_out` / `restaurant_out`).
+  `packages/api-client` types updated (`User` / `ScopedRestaurant` /
+  `RestaurantCreateInput` / register payload).
+- Tests: `backend/tests/test_terms.py` (4 tests — register stores
+  version/timestamp, register without the flag is rejected, onboarding
+  stores terms, onboarding without the flag is rejected); existing test
+  helpers/payloads updated to send `terms_accepted: true`. Full backend
+  suite: 57 passed.
+- Still open: Grievance Officer details [TO BE FILLED]; legal-counsel review
+  of all four pages; OTP-only sign-in (`POST /auth/otp/verify`) creates an
+  account without a terms stamp (nullable by design — re-acceptance flow
+  for those accounts is not built yet); the partner-terms link in the
+  restaurant portal points at the production marketing domain
+  (https://nahiq.in/partner-terms).
+
+## Phase 4 — Kitchen & discovery hardening ✅ DONE
+- Backend (`db/migrations/008_phase4.sql`, `backend/app/services/order_service.py`,
+  `backend/app/routers/{coupons,customers,waitlist}.py`): server-side variant/add-on
+  pricing — order totals are recomputed from menu prices + DB variant/add-on
+  deltas (by id or by name, so the mobile CustomiseSheet's size/add-on names
+  resolve); client-sent totals/unit prices are ignored. Coupons table +
+  `POST /coupons/validate` + server-side discount in order totals (Growth/Pro-gated
+  creation). Real hours (`GET/PUT /restaurants/{rid}/hours`) and availability
+  (`PATCH /restaurants/{rid}/availability`, incl. busy-mode — Growth/Pro-gated —
+  and slot-capacity overrides). Restaurant staff (Pro): invite/list/update/remove
+  (`cashier`/`kds`/`pickup-verifier`/`manager`), limited staff blocked from
+  refunds and billing changes. Customer endpoints: cart sync (`GET/POST /carts/me`),
+  saved addresses, favourites, reviews (report → flagged, staff moderate → hidden),
+  account deletion (`DELETE /customers/me`, soft-delete + anonymise).
+  Background jobs `backend/app/jobs/auto_reject.py` (10 min, env
+  `ORDER_ACCEPT_TIMEOUT_MINUTES`, refunds queued for paid orders) and
+  `unpaid_expiry.py` (15 min, env `UNPAID_ORDER_TIMEOUT_MINUTES`) — both
+  idempotent, audit-logged, reusing the pickup slot-release logic.
+  Waitlist in Postgres (`POST /api/v1/waitlist`); the web `/api/notify` proxies
+  to it when `NEXT_PUBLIC_API_URL` is set, with the JSON file as dev-only fallback.
+- Security: slowapi per-IP limits on login/register/OTP/order creation + a
+  per-account failed-login guard (5/min → 429); JWTs carry a `jti`, sessions
+  are recorded in `user_sessions`, logout revokes, revoked/suspended tokens
+  are rejected; password reset (hashed, 1h, single-use token; reset link
+  logged in dev only — real email needs Resend). Production startup fails on
+  a weak/default `JWT_SECRET` or missing `CORS_ORIGINS`; strict CORS from env
+  in production. `/simulate-paid` verified dev-only (already gated).
+- Frontends: restaurant portal availability + staff pages wired to the real
+  endpoints (upgrade prompt, not a crash, when the plan gates the feature);
+  mobile cart/checkout validate coupons server-side and sync the cart
+  best-effort, favourites/saved-locations read the server lists, delete-account
+  calls the real endpoint. `packages/api-client` has typed helpers for all of it.
+- Tests: `backend/tests/test_phase4.py` (22 tests). Full backend suite: 79 passed.
+- Still open: Resend email for password reset (link is dev-logged only);
+  real SMS OTP provider; live payment gateway for auto-reject refunds
+  (Refund rows are created PENDING, no gateway call yet).
+
+## Phase 5 — Live keys & go-live (prepared, NOT executed) ✅ DONE
+- No external accounts were created. `docs/go-live.md` is the full checklist:
+  Supabase, Razorpay/Cashfree, MSG91/Twilio, FCM, Resend, Sentry, domains +
+  SSL, background-job cron, load test, launch-day smoke test.
+- OTP provider interface (`backend/app/services/otp.py`): demo / MSG91 /
+  Twilio, selected by `OTP_PROVIDER`; DB-backed state in `otp_codes`
+  (`db/migrations/009_otp.sql`, codes hashed, 5 attempts, 60s resend
+  cooldown, 10-min expiry, single-use). Demo mode is refused in production.
+  Auth OTP endpoints now use it; tests in `backend/tests/test_phase5.py`.
+- Live payment checkout: `POST /api/v1/payments/create-checkout` returns a
+  Razorpay Order / Cashfree Session when keys are configured, else 503
+  "not configured" (simulated stays dev-only). Webhook verification is now
+  provider-specific (Razorpay `order_id|payment_id`, Cashfree
+  `timestamp + raw_body`, generic HMAC fallback). Gateway refunds:
+  `refund_via_provider()` issues real Razorpay/Cashfree refunds and records
+  the provider refund id; unconfigured live providers leave the refund
+  PENDING instead of moving money.
+- Full backend suite: 84 passed (79 + 5 new Phase 5 tests).
+
+## Milestones 5–9 — STILL TO DO
+- **M5 — Cart, pickup & order creation hardening:** server-side variant/add-on
+  pricing, coupon endpoint + validation, cart API in the mobile app (currently
+  client-side cart), pickup-slot release on expiry. — ✅ DONE in Phase 4 (above).
+- **M6 — Restaurant order dashboard & KDS:** real availability endpoints,
+  staff management endpoints (✅ DONE in Phase 4), audible-alert server events (replace polling),
+  printer/KDS hardware notes.
+- **M7 — Payments, notifications & pickup verification:** Razorpay/Cashfree
+  live keys + webhook secrets, refund calls to the gateway, FCM/APNs, Resend
+  email, pickup-token expiry job.
+- **M8 — Admin, subscriptions & analytics:** plan editing endpoint, billing/
+  invoice generation, promotions + sponsored listings backend, support ticket
+  workflows, repeat-rate analytics (needs customer id on orders).
+- **M9 — Testing, performance, security & production deployment:** load test
+  pickup engine under concurrency on Postgres, security review (rate limits,
+  upload validation), Supabase RLS policies, staging → production deploy docs,
+  monitoring + backups.
+
+## Keys / inputs the user must supply (nothing live was created)
+| Integration | Needed for | Env keys |
+|---|---|---|
+| Supabase project | Postgres, Auth, Storage, Realtime | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWT_SECRET`, `DATABASE_URL` |
+| Razorpay or Cashfree | Live payments | provider keys + `PAYMENT_WEBHOOK_SECRET` |
+| SMS/OTP provider | Real OTP (e.g. MSG91/Twilio) | provider key, sender id |
+| Firebase Cloud Messaging | Push notifications | FCM server key / service account |
+| Google Maps | Maps, distance, location | `GOOGLE_MAPS_API_KEY` |
+| Resend | Transactional email | `RESEND_API_KEY` |
+| Apple APNs | iOS push | APNs key/certificate |
+
+Until those are supplied, the platform runs in local demo mode for payments/
+OTP/push (simulated payments, demo OTP, no push) — but the live database is
+Supabase Postgres via the transaction pooler (port 6543), not SQLite; SQLite
+is only the local-dev default for the backend and tests.
