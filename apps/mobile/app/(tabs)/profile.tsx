@@ -1,0 +1,89 @@
+import React from "react";
+import { Alert, Image, Pressable, ScrollView, Text, View } from "react-native";
+import { useRouter } from "expo-router";
+import { Bell, ChevronRight, Heart, HelpCircle, LogOut, MapPin, Shield, Trash2 } from "lucide-react-native";
+import { useAuth } from "../../src/store/auth";
+import { C, PrimaryButton, styles } from "../../src/components/ui";
+
+function Row(props: { label: string; icon: React.ReactNode; onPress: () => void; danger?: boolean }) {
+  return (
+    <Pressable
+      onPress={props.onPress}
+      style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: C.border }}
+    >
+      {props.icon}
+      <Text style={{ flex: 1, fontSize: 15, color: props.danger ? C.danger : C.text }}>{props.label}</Text>
+      <ChevronRight size={18} color={C.textSecondary} />
+    </Pressable>
+  );
+}
+
+export default function Profile() {
+  const router = useRouter();
+  const user = useAuth((s) => s.user);
+  const signOut = useAuth((s) => s.signOut);
+  const location = useAuth((s) => s.location);
+
+  const handleSignOut = () => {
+    Alert.alert("Log out?", "You can log back in any time.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Log out",
+        style: "destructive",
+        onPress: () => {
+          void signOut().then(() => router.replace("/(auth)/login"));
+        },
+      },
+    ]);
+  };
+
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 56, paddingBottom: 32 }}>
+      <View style={{ alignItems: "center", marginBottom: 8 }}>
+        <Image source={require("../../assets/nahiq-logo.png")} style={{ width: 140, height: 47 }} resizeMode="contain" />
+      </View>
+      <View style={{ backgroundColor: C.lavender, borderRadius: 16, padding: 16, marginTop: 16 }}>
+        {user ? (
+          <>
+            <Text style={{ fontSize: 18, fontWeight: "800", color: C.text }}>{user.full_name ?? "NahiQ customer"}</Text>
+            <Text style={{ fontSize: 14, color: C.textSecondary, marginTop: 4 }}>{user.email}</Text>
+            {user.phone ? <Text style={{ fontSize: 14, color: C.textSecondary, marginTop: 2 }}>{user.phone}</Text> : null}
+          </>
+        ) : (
+          <>
+            <Text style={{ fontSize: 18, fontWeight: "800", color: C.text }}>Guest</Text>
+            <Text style={{ fontSize: 14, color: C.textSecondary, marginTop: 4 }}>
+              Log in to track orders, save favourites and reorder.
+            </Text>
+            <PrimaryButton label="Log in / Sign up" onPress={() => router.push("/(auth)/login")} style={{ marginTop: 14 }} />
+          </>
+        )}
+        <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 10 }}>
+          Location: {location.area ?? location.city}
+        </Text>
+      </View>
+
+      <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Your stuff</Text>
+      <Row label="Favourites" icon={<Heart size={20} color={C.primaryPurple} />} onPress={() => router.push("/favourites")} />
+      <Row label="Saved locations" icon={<MapPin size={20} color={C.primaryPurple} />} onPress={() => router.push("/saved-locations")} />
+      <Row label="Notification preferences" icon={<Bell size={20} color={C.primaryPurple} />} onPress={() => router.push("/notifications")} />
+
+      <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Support & legal</Text>
+      <Row label="Help & support" icon={<HelpCircle size={20} color={C.primaryPurple} />} onPress={() => router.push("/help")} />
+      <Row label="Privacy policy" icon={<Shield size={20} color={C.primaryPurple} />} onPress={() => router.push("/privacy")} />
+      <Row label="Terms of service" icon={<Shield size={20} color={C.primaryPurple} />} onPress={() => router.push("/terms")} />
+      <Row label="Refund & cancellation policy" icon={<Shield size={20} color={C.primaryPurple} />} onPress={() => router.push("/refund-policy")} />
+
+      <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Account</Text>
+      {user ? (
+        <>
+          <Row label="Log out" icon={<LogOut size={20} color={C.danger} />} onPress={handleSignOut} danger />
+          <Row label="Request account deletion" icon={<Trash2 size={20} color={C.danger} />} onPress={() => router.push("/delete-account")} danger />
+        </>
+      ) : null}
+      <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 24, textAlign: "center" }}>
+        NahiQ v0.1.0 — Skip the Queue. Live More.
+      </Text>
+    </ScrollView>
+  );
+}

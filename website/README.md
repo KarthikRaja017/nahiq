@@ -26,14 +26,19 @@ Node 20+ required (developed on Node 24).
 ## Email signup
 
 The launch-list form posts to `POST /api/notify`. It validates the email,
-dedupes by email address, and stores signups (email + source + timestamp) in
-`data/signups.json` — no other personal data is collected. Success is only
-shown after the server confirms the write.
+dedupes by email address, and — when `NEXT_PUBLIC_API_URL` is set (see
+`.env.example`, default `http://localhost:8000`) — stores the signup in
+Postgres via the backend `POST /api/v1/waitlist` (`waitlist_signups`
+table, `db/migrations/008_phase4.sql`). Without a backend configured,
+`/api/notify` falls back to storing signups (email + source + timestamp)
+in `data/signups.json` for local dev only. No other personal data is
+collected. Success is only shown after the server confirms the write.
 
 To point the form at a different backend instead, set:
 
 ```bash
-NEXT_PUBLIC_NOTIFY_ENDPOINT=https://your-backend.example.com/notify
+NEXT_PUBLIC_API_URL=https://your-backend.example.com
+NEXT_PUBLIC_NOTIFY_ENDPOINT=/api/notify
 ```
 
 ## Brand notes & known fallbacks

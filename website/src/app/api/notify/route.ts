@@ -33,6 +33,31 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Please enter a valid email address." }, { status: 400 });
   }
 
+  // Phase 4 — signups live in Postgres (POST /api/v1/waitlist) when the
+  // backend is configured; the local JSON file is only the dev fallback
+  // for running the marketing site without a backend.
+  const apiUrl = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
+  if (apiUrl) {
+    try {
+      const res = await fetch(`${apiUrl}/api/v1/waitlist`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, source }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.ok) {
+        return NextResponse.json(
+          { ok: true, message: body?.message ?? "You're on the launch list. We'll email you when NahiQ goes live." },
+          { status: res.status },
+        );
+      }
+      // Backend rejected it (e.g. validation) — surface its message.
+      return NextResponse.json({ error: body?.detail ?? "Could not join the launch list." }, { status: res.status });
+    } catch {
+      // Backend unreachable in dev: fall through to the local file below.
+    }
+  }
+
   const file = path.join(process.cwd(), "data", "signups.json");
   const signups = await loadSignups(file);
   const existing = signups.find((s) => s.email === email);

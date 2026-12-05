@@ -18,6 +18,7 @@ import {
 import NotifyForm from "@/components/ui/NotifyForm";
 import Faq from "@/components/ui/Faq";
 import Reveal from "@/components/ui/Reveal";
+import PricingSection from "@/components/sections/PricingSection";
 import { IMAGES, RESTAURANT_FAQS } from "@/lib/data";
 
 export const metadata: Metadata = {
@@ -244,18 +245,25 @@ export default function ForRestaurantsPage() {
         </div>
       </section>
 
-      {/* Pricing — enquiry only, no invented prices */}
+      {/* Pricing — real launch pricing from the backend plan catalogue */}
       <section className="bg-lavender py-16 lg:py-20">
-        <div className="mx-auto max-w-4xl px-5 text-center lg:px-8">
+        <div className="mx-auto max-w-7xl px-5 lg:px-8">
           <Reveal>
-            <p className="text-sm font-bold uppercase tracking-[0.2em] text-royal">Subscription & partnership</p>
-            <h2 className="mx-auto mt-3 max-w-xl text-4xl sm:text-5xl">Partnership details, shared on enquiry.</h2>
-            <p className="mx-auto mt-4 max-w-[56ch] text-lg text-muted">
-              Subscription and partnership terms are confirmed with each restaurant during onboarding,
-              once we know your city&rsquo;s launch timing. Register your interest below and we will
-              share the details directly — there is no cost to register.
-            </p>
+            <div className="mx-auto max-w-2xl text-center">
+              <p className="text-sm font-bold uppercase tracking-[0.2em] text-royal">Subscription &amp; partnership</p>
+              <h2 className="mt-3 text-4xl sm:text-5xl">Simple monthly pricing. No commission on orders.</h2>
+              <p className="mx-auto mt-4 max-w-[56ch] text-lg text-muted">
+                One flat subscription per outlet — customers order free, and you keep every
+                rupee of every order. Prices are read live from our plan catalogue.
+              </p>
+            </div>
           </Reveal>
+          <div className="mt-10">
+            <PricingSection />
+          </div>
+          <p className="mt-8 text-center text-sm text-muted">
+            Register your interest below and we will confirm onboarding and launch timing for your city.
+          </p>
         </div>
       </section>
 

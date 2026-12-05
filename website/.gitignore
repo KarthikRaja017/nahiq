@@ -19,37 +19,26 @@
 
 # production
 /build
-/dist
-
-# turbo & vercel
-.turbo
-.vercel
 
 # misc
 .DS_Store
-Thumbs.db
-Desktop.ini
 *.pem
-*.key
-
-# editors
-.vscode/
-.idea/
 
 # debug
-*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (allow example templates)
+# env files (can opt-in for committing if needed)
 .env*
-!.env.example
+
+# vercel
+.vercel
 
 # typescript
 *.tsbuildinfo
 next-env.d.ts
 
-# NahiQ runtime signups
-data/*.json
+# NahiQ signups
+data/signups.json

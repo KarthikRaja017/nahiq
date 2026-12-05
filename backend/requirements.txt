@@ -1,0 +1,13 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+sqlalchemy==2.0.36
+psycopg[binary]>=3.2,<4  # Postgres driver (Supabase). Required when DATABASE_URL is postgresql://...
+psycopg[binary]==3.2.6  # Postgres driver (Supabase pooler); SQLite is used only when DATABASE_URL is unset
+pydantic==2.10.4
+email-validator==2.2.0
+python-jose[cryptography]==3.3.0
+bcrypt==4.0.1
+python-multipart==0.0.20
+pytest==8.3.4
+httpx==0.28.1
+slowapi==0.1.10  # Phase 4 rate limiting (per-IP; installed cleanly, no build impact)

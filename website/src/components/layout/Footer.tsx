@@ -28,8 +28,10 @@ const NAV = [
 ];
 
 const LEGAL = [
-  { href: "#", label: "Privacy Policy" },
-  { href: "#", label: "Terms and Conditions" },
+  { href: "/terms", label: "Terms of Service" },
+  { href: "/partner-terms", label: "Restaurant Partner Terms" },
+  { href: "/privacy", label: "Privacy Policy" },
+  { href: "/refund-policy", label: "Refund & Cancellation Policy" },
 ];
 
 const SOCIAL = [
