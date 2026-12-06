@@ -79,9 +79,11 @@ def cart_out(c):
                        "unit_price_paise": i.unit_price_paise} for i in c.items]}
 
 
-def order_out(o, pickup_otp=None):
+def order_out(o, pickup_otp=None, item_customisations=None):
     d = {"id": o.id, "user_id": o.user_id, "restaurant_id": o.restaurant_id,
          "outlet_id": o.outlet_id, "cart_id": o.cart_id, "pickup_slot_id": o.pickup_slot_id,
+         "pickup_mode": getattr(o, "pickup_mode", "quick"),
+         "scheduled_pickup_at": _iso(getattr(o, "scheduled_pickup_at", None)),
          "status": o.status, "payment_status": o.payment_status,
          "payment_method": o.payment_method, "subtotal_paise": o.subtotal_paise,
          "discount_paise": getattr(o, "discount_paise", 0) or 0,
@@ -93,7 +95,8 @@ def order_out(o, pickup_otp=None):
          "items": [{"id": i.id, "menu_item_id": i.menu_item_id,
                     "item_name": i.item_name_snapshot, "unit_price_paise": i.unit_price_paise,
                     "quantity": i.quantity, "line_total_paise": i.line_total_paise,
-                    "customisations": json.loads(i.customisations) if i.customisations else None}
+                    "customisations": json.loads(i.customisations) if i.customisations else None,
+                    "customisation_snapshots": (item_customisations or {}).get(i.id, [])}
                    for i in o.items]}
     if pickup_otp is not None:
         d["pickup_otp"] = pickup_otp

@@ -6,6 +6,8 @@ export interface CartCustomisations {
   size?: string;
   spice?: string;
   addOns?: string[];
+  /** Phase 1 customisation groups: {"<group_id>": ["<option_id>", ...] | "text"}. */
+  groups?: Record<string, string[] | string>;
 }
 
 export interface CartItem {
@@ -19,6 +21,7 @@ export interface CartItem {
   quantity: number;
   customisations: CartCustomisations;
   customisationLabel: string;
+  imageUrl?: string | null;
 }
 
 export type AddResult = "added" | "conflict";
@@ -29,6 +32,8 @@ interface CartState {
   items: CartItem[];
   addItem: (restaurantId: string, restaurantName: string, item: Omit<CartItem, "key" | "quantity">, quantity?: number) => AddResult;
   setQuantity: (key: string, quantity: number) => void;
+  /** Replace one line (used when editing customisations — price + total recalculate). */
+  updateItem: (key: string, item: Omit<CartItem, "key" | "quantity">, quantity?: number) => void;
   removeItem: (key: string) => void;
   clearCart: () => void;
   /** Empties the cart, then re-adds the item (used after the user confirms the switch). */
@@ -70,6 +75,26 @@ export const useCart = create<CartState>()(
               ? s.items.filter((i) => i.key !== key)
               : s.items.map((i) => (i.key === key ? { ...i, quantity } : i)),
         })),
+
+      updateItem: (key, item, quantity) =>
+        set((s) => {
+          const newKey = `${item.menuItemId}|${item.customisationLabel}`;
+          const next = s.items.filter((i) => i.key !== key);
+          const existing = next.find((i) => i.key === newKey);
+          if (existing) {
+            return {
+              items: next.map((i) =>
+                i.key === newKey
+                  ? { ...i, quantity: i.quantity + (quantity ?? 1) }
+                  : i,
+              ),
+            };
+          }
+          const old = s.items.find((i) => i.key === key);
+          return {
+            items: [...next, { ...item, key: newKey, quantity: quantity ?? old?.quantity ?? 1 }],
+          };
+        }),
 
       removeItem: (key) => set((s) => ({ items: s.items.filter((i) => i.key !== key) })),
 

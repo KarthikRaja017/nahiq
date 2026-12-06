@@ -13,18 +13,28 @@ export default function DashboardPage() {
   const [rid, setRid] = useState("");
   const [orders, setOrders] = useState<Order[]>([]);
   const [analytics, setAnalytics] = useState<Record<string, unknown> | null>(null);
+  const [offers, setOffers] = useState<{ code: string; discount_type: string; discount_value: number }[]>([]);
+  const [avgPrep, setAvgPrep] = useState<number | null>(null);
   const [loading, setLoading] = useState(true); const [error, setError] = useState("");
 
   const load = useCallback(async (id: string) => {
     setLoading(true); setError("");
     try {
-      const [os, an] = await Promise.allSettled([
+      const [os, an, cp, menu] = await Promise.allSettled([
         authedApi().listOrders({ restaurant_id: id }),
         authedApi().restaurantAnalytics(id),
+        authedApi().listCoupons(id),
+        authedApi().getRestaurantMenu(id),
       ]);
       if (os.status === "fulfilled") setOrders(os.value);
       else setError(errMsg(os.reason));
       if (an.status === "fulfilled") setAnalytics(an.value);
+      if (cp.status === "fulfilled") setOffers(cp.value.filter(c => c.is_active));
+      if (menu.status === "fulfilled") {
+        const all = [...(menu.value.categories ?? []).flatMap(c => c.items), ...(menu.value.uncategorised ?? [])];
+        const preps = all.map(i => i.prep_time_minutes ?? i.prep_minutes ?? 0).filter(n => n > 0);
+        setAvgPrep(preps.length ? Math.round(preps.reduce((a, b) => a + b, 0) / preps.length) : null);
+      }
     } catch (e) { setError(errMsg(e)); } finally { setLoading(false); }
   }, []);
 
@@ -85,6 +95,8 @@ export default function DashboardPage() {
           <Stat label="Ready" value={String(count("READY"))} />
           <Stat label="Collected" value={String(count("COLLECTED"))} />
           <Stat label="Today's sales" value={inr(sales)} />
+          <Stat label="Avg prep time" value={avgPrep != null ? `${avgPrep} min` : "—"} />
+          <Stat label="Active offers" value={String(offers.length)} />
           <Stat label="Cancellations" value={String(count("CANCELLED") + count("REJECTED"))} />
           <Stat label="Avg order value" value={today.length ? inr(Math.round(today.reduce((s, o) => s + o.total_paise, 0) / today.length)) : "₹0"} />
         </div>
@@ -92,6 +104,30 @@ export default function DashboardPage() {
           <Card className="p-4"><h2 className="font-extrabold">Popular items today</h2>
             {topItems.length ? <ul className="mt-3 space-y-2">{topItems.map(([n, q]) => <li key={n} className="flex justify-between text-sm"><span>{n}</span><b>{q} sold</b></li>)}</ul>
               : <p className="mt-2 text-sm text-muted">No item-level data in today&apos;s orders (the orders payload does not include items yet — see README).</p>}</Card>
+          <Card className="p-4"><h2 className="font-extrabold">Recent transactions</h2>
+            {today.length ? (
+              <ul className="mt-3 space-y-2">
+                {[...today].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 6).map(o => (
+                  <li key={o.id} className="flex justify-between text-sm">
+                    <span>#{o.order_number ?? o.id} · {o.status}</span>
+                    <span><b>{inr(o.total_paise)}</b> <span className="text-muted">({o.payment_status})</span></span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="mt-2 text-sm text-muted">No orders today yet.</p>}
+            {offers.length > 0 && (
+              <div className="mt-4 border-t border-line pt-3">
+                <h3 className="font-bold">Active offers</h3>
+                <ul className="mt-2 space-y-1 text-sm">
+                  {offers.slice(0, 4).map(o => (
+                    <li key={o.code} className="flex justify-between"><span>{o.code}</span><b>{o.discount_type === "percent" ? `${o.discount_value}% off` : `${inr(o.discount_value)} off`}</b></li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </Card>
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
           <Card className="p-4"><h2 className="font-extrabold">Analytics (live endpoint)</h2>
             {analytics ? <pre className="mt-2 overflow-x-auto rounded-xl bg-lavender p-3 text-xs">{JSON.stringify(analytics, null, 2)}</pre>
               : <p className="mt-2 text-sm text-muted">GET /analytics/restaurant/{rid} returned nothing — figures above are computed from the orders list.</p>}</Card>

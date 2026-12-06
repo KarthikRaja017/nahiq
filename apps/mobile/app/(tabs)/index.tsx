@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { FlatList, Image, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { ChevronDown, ChevronRight, Clock, MapPin, Search } from "lucide-react-native";
+import { ChevronDown, Clock, MapPin, Search, Star, Zap } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, errorMessage } from "../../src/lib/api";
 import { useAuth } from "../../src/store/auth";
@@ -10,8 +10,17 @@ import { useLocation, DEFAULT_NEARBY_RADIUS_KM, NEARBY_RADII } from "../../src/s
 import { usePreferences } from "../../src/store/preferences";
 import { RestaurantCard } from "../../src/components/RestaurantCard";
 import { C, Chip, EmptyState, ErrorView, LoadingView, SectionHeader } from "../../src/components/ui";
+import { inr } from "../../src/lib/format";
 
-const CUISINES = ["South Indian", "North Indian", "Chinese", "Biryani", "Continental", "Fast Food", "Desserts"];
+const CUISINES = [
+  { name: "South Indian", color: "#F59E0B" },
+  { name: "North Indian", color: "#EF4444" },
+  { name: "Chinese", color: "#DC2626" },
+  { name: "Biryani", color: "#B45309" },
+  { name: "Continental", color: "#7C3AED" },
+  { name: "Fast Food", color: "#EA580C" },
+  { name: "Desserts", color: "#DB2777" },
+];
 
 export default function Home() {
   const router = useRouter();
@@ -21,9 +30,8 @@ export default function Home() {
   const favourites = usePreferences((s) => s.favouriteRestaurantIds);
   const recentlyViewed = usePreferences((s) => s.recentlyViewedIds);
   const [cuisine, setCuisine] = useState<string | null>(null);
+  const [zoneId, setZoneId] = useState<string | null>(null);
 
-  // Location-based discovery (Milestone 4): restaurants near the customer,
-  // with server-computed distance (km) and travel time (ETA minutes).
   const geoCoords = useLocation((s) => s.coords);
   const geoLabel = useLocation((s) => s.label);
   const geoStatus = useLocation((s) => s.status);
@@ -37,28 +45,86 @@ export default function Home() {
       void requestCurrentLocation();
     }
   }, [geoHydrated, geoCoords, geoStatus, requestCurrentLocation]);
+
+  const zonesQuery = useQuery({ queryKey: ["zones"], queryFn: () => api.listZones(), staleTime: 60_000 });
+  const zones = zonesQuery.data ?? [];
+
   const nearbyQuery = useQuery({
-    queryKey: ["nearby", geoCoords?.latitude, geoCoords?.longitude, radius],
+    queryKey: ["nearby", geoCoords?.latitude, geoCoords?.longitude, radius, zoneId],
     queryFn: () =>
-      api.nearbyRestaurants(geoCoords!.latitude, geoCoords!.longitude, radius),
+      api.nearbyRestaurants(geoCoords!.latitude, geoCoords!.longitude, radius, zoneId ?? undefined),
     enabled: geoCoords !== null,
   });
   const nearby = nearbyQuery.data?.restaurants ?? [];
 
   const query = useQuery({
-    queryKey: ["restaurants", location.city, cuisine],
+    queryKey: ["restaurants", location.city, cuisine, zoneId],
     queryFn: () =>
       api.listRestaurants({
         city: location.city,
         ...(cuisine ? { cuisine } : {}),
+        ...(zoneId ? { zone_id: zoneId } : {}),
       }),
   });
-
   const restaurants = query.data ?? [];
+
+  const bannersQuery = useQuery({
+    queryKey: ["banners"],
+    queryFn: () => api.listBanners(),
+    staleTime: 60_000,
+  });
+  const banners = (bannersQuery.data ?? []).filter((b) => b.url);
+
+  // Restaurants that currently have an active offer (coupon).
+  const offersQuery = useQuery({
+    queryKey: ["coupons", "active"],
+    queryFn: () => api.listCoupons().catch(() => []),
+    staleTime: 60_000,
+  });
+  const offerRestaurantIds = useMemo(
+    () => new Set((offersQuery.data ?? []).filter((c) => c.is_active && c.restaurant_id).map((c) => String(c.restaurant_id))),
+    [offersQuery.data],
+  );
+
+  // Popular dishes: best-sellers from the nearest restaurants' menus.
+  const dishesQuery = useQuery({
+    queryKey: ["popular-dishes", nearby.slice(0, 3).map((r) => r.id).join(",")],
+    queryFn: async () => {
+      const menus = await Promise.all(
+        nearby.slice(0, 3).map((r) => api.getRestaurantMenu(String(r.id)).catch(() => null)),
+      );
+      const dishes: { id: string; name: string; price_paise: number; image_url?: string | null; restaurantId: string; restaurantName: string; is_veg: boolean }[] = [];
+      menus.forEach((m, i) => {
+        if (!m) return;
+        const all = [...(m.categories ?? []).flatMap((c) => c.items), ...(m.uncategorised ?? [])];
+        for (const item of all.filter((x) => x.is_available).slice(0, 2)) {
+          dishes.push({
+            id: String(item.id), name: item.name, price_paise: item.price_paise,
+            image_url: item.image_url, restaurantId: String(nearby[i].id),
+            restaurantName: nearby[i].name, is_veg: item.is_veg,
+          });
+        }
+      });
+      return dishes.slice(0, 6);
+    },
+    enabled: nearby.length > 0,
+    staleTime: 60_000,
+  });
+  const dishes = dishesQuery.data ?? [];
+
   const openRestaurants = useMemo(() => restaurants.filter((r) => r.is_open && r.accepts_orders), [restaurants]);
-  const favouriteRestaurants = useMemo(
-    () => restaurants.filter((r) => favourites.includes(String(r.id))),
-    [restaurants, favourites],
+  const quickPickup = useMemo(
+    () => openRestaurants.filter((r) => (r.avg_pickup_minutes ?? 99) <= 30).slice(0, 5),
+    [openRestaurants],
+  );
+  const popular = useMemo(
+    () => [...openRestaurants].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, 5),
+    [openRestaurants],
+  );
+  const sponsored = useMemo(() => restaurants.filter((r) => r.sponsored), [restaurants]);
+  const withOffers = useMemo(
+    () => restaurants.filter((r) => offerRestaurantIds.has(String(r.id))),
+    [restaurants, offerRestaurantIds],
   );
   const recentlyViewedRestaurants = useMemo(
     () =>
@@ -67,12 +133,19 @@ export default function Home() {
         .filter((r): r is NonNullable<typeof r> => Boolean(r)),
     [restaurants, recentlyViewed],
   );
+  const favouriteRestaurants = useMemo(
+    () => restaurants.filter((r) => favourites.includes(String(r.id))),
+    [restaurants, favourites],
+  );
+
+  const selectedZone = zones.find((z) => z.id === zoneId);
 
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: "#FFFFFF" }}
       refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} />}
     >
+      {/* Zone / location header */}
       <View style={{ backgroundColor: "#FFFFFF", paddingHorizontal: 16, paddingTop: Math.max(insets.top, 16) + 8, paddingBottom: 12 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <Image source={require("../../assets/nahiq-logo.png")} style={{ width: 118, height: 38 }} resizeMode="contain" />
@@ -94,13 +167,22 @@ export default function Home() {
           >
             <MapPin size={14} color={C.orange} />
             <Text style={{ color: C.primaryPurple, fontWeight: "700", fontSize: 13 }} numberOfLines={1}>
-              {geoLabel ?? location.area ?? location.city}
+              {selectedZone?.name ?? geoLabel ?? location.area ?? location.city}
             </Text>
             <ChevronDown size={14} color={C.primaryPurple} />
           </Pressable>
         </View>
+        {zones.length > 0 ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: 12 }}>
+            <Chip label="All areas" selected={zoneId === null} onPress={() => setZoneId(null)} />
+            {zones.map((z) => (
+              <Chip key={z.id} label={z.name} selected={zoneId === z.id} onPress={() => setZoneId(zoneId === z.id ? null : z.id)} />
+            ))}
+          </ScrollView>
+        ) : null}
       </View>
 
+      {/* Greeting hero + search */}
       <View
         style={{
           marginHorizontal: 16,
@@ -136,10 +218,10 @@ export default function Home() {
           </Text>
         </View>
         <Text style={{ color: "#FFFFFF", fontSize: 23, fontWeight: "800", marginTop: 10 }}>
-          {user?.full_name ? `Hi, ${user.full_name.split(" ")[0]}` : "Order ahead & go."}
+          {user?.full_name ? `Hey ${user.full_name.split(" ")[0]}, we've got you!` : "Order ahead & go."}
         </Text>
         <Text style={{ color: "#E9DFFF", fontSize: 13.5, marginTop: 4 }}>
-          Fresh pickup ready when you arrive — zero waiting.
+          Discover authentic flavours in your city — fresh pickup, ready when you arrive.
         </Text>
         <Pressable
           onPress={() => router.push("/(tabs)/search")}
@@ -163,48 +245,60 @@ export default function Home() {
       </View>
 
       <View style={{ paddingHorizontal: 16, paddingTop: 18 }}>
-        <SectionHeader title="Cuisines" />
+        {/* Category circles */}
+        <SectionHeader title="What's on your mind?" />
         <FlatList
           horizontal
           showsHorizontalScrollIndicator={false}
           data={CUISINES}
-          keyExtractor={(c) => c}
-          contentContainerStyle={{ paddingVertical: 12, gap: 8 }}
+          keyExtractor={(c) => c.name}
+          contentContainerStyle={{ paddingVertical: 12, gap: 14 }}
           renderItem={({ item }) => (
-            <Chip
-              label={item}
-              selected={cuisine === item}
-              onPress={() => {
-                setCuisine(cuisine === item ? null : item);
-                router.push({ pathname: "/(tabs)/search", params: { cuisine: cuisine === item ? "" : item } });
-              }}
-            />
+            <Pressable
+              onPress={() => router.push({ pathname: "/(tabs)/explore", params: { cuisine: item.name } })}
+              style={{ alignItems: "center", width: 72 }}
+            >
+              <View
+                style={{
+                  width: 64,
+                  height: 64,
+                  borderRadius: 32,
+                  backgroundColor: `${item.color}1F`,
+                  borderWidth: 1,
+                  borderColor: `${item.color}55`,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ fontSize: 22, fontWeight: "800", color: item.color }}>{item.name.slice(0, 1)}</Text>
+              </View>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: C.text, marginTop: 6, textAlign: "center" }} numberOfLines={2}>
+                {item.name}
+              </Text>
+            </Pressable>
           )}
         />
 
-        <View style={{ flexDirection: "row", gap: 10, marginTop: 6 }}>
-          <Pressable
-            onPress={() => router.push("/(tabs)/search")}
-            style={{ flex: 1, backgroundColor: C.lavender, borderRadius: 16, padding: 14 }}
-          >
-            <Clock size={20} color={C.primaryPurple} />
-            <Text style={{ fontWeight: "700", color: C.text, marginTop: 8 }}>Quick pickup</Text>
-            <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 2 }}>Ready in 15–30 min</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => router.push("/favourites")}
-            style={{ flex: 1, backgroundColor: "#FFF4E8", borderRadius: 16, padding: 14 }}
-          >
-            <ChevronRight size={20} color={C.orange} />
-            <Text style={{ fontWeight: "700", color: C.text, marginTop: 8 }}>Your favourites</Text>
-            <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 2 }}>
-              {favourites.length === 0 ? "Tap the heart to save" : `${favourites.length} saved`}
-            </Text>
-          </Pressable>
-        </View>
+        {/* Promo banner carousel (platform-managed; hidden when empty) */}
+        {banners.length > 0 ? (
+          <View style={{ marginTop: 6, marginBottom: 18 }}>
+            <SectionHeader title="Offers for you" />
+            <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingTop: 12 }}>
+              {banners.map((b) => (
+                <Image
+                  key={b.id}
+                  source={{ uri: b.url! }}
+                  style={{ width: 300, height: 140, borderRadius: 16 }}
+                  resizeMode="cover"
+                  accessibilityLabel={b.alt_text ?? "Promotion"}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
 
-        {/* Near you — location-based discovery (Milestone 4) */}
-        <View style={{ marginTop: 22, marginBottom: 12 }}>
+        {/* Near you */}
+        <View style={{ marginBottom: 12 }}>
           <SectionHeader
             title={geoCoords ? `Near you — within ${radius} km` : "Near you"}
             actionLabel="Map"
@@ -230,7 +324,7 @@ export default function Home() {
                 No restaurants within {radius} km yet — try a wider radius.
               </Text>
             ) : (
-              nearby.map((r) => (
+              nearby.slice(0, 5).map((r) => (
                 <RestaurantCard key={r.id} restaurant={r} distanceKm={r.distance_km} etaMinutes={r.eta_minutes} />
               ))
             )}
@@ -262,12 +356,90 @@ export default function Home() {
           />
         ) : (
           <>
+            {quickPickup.length > 0 ? (
+              <>
+                <View style={{ marginTop: 22, marginBottom: 12 }}>
+                  <SectionHeader title="Quick pickup" actionLabel="See all" onAction={() => router.push("/(tabs)/explore")} />
+                </View>
+                {quickPickup.map((r) => (
+                  <View key={r.id}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: -6, zIndex: 1, paddingLeft: 4 }}>
+                      <Zap size={13} color={C.orange} fill={C.orange} />
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: C.orange }}>
+                        Ready in ~{r.avg_pickup_minutes} min
+                      </Text>
+                    </View>
+                    <RestaurantCard restaurant={r} />
+                  </View>
+                ))}
+              </>
+            ) : null}
+
+            {withOffers.length > 0 ? (
+              <>
+                <View style={{ marginTop: 10, marginBottom: 12 }}>
+                  <SectionHeader title="Restaurants with offers" />
+                </View>
+                {withOffers.slice(0, 3).map((r) => (
+                  <RestaurantCard key={r.id} restaurant={r} />
+                ))}
+              </>
+            ) : null}
+
             <View style={{ marginTop: 22, marginBottom: 12 }}>
-              <SectionHeader title="Popular near you" actionLabel="See all" onAction={() => router.push("/(tabs)/search")} />
+              <SectionHeader title="Popular near you" actionLabel="See all" onAction={() => router.push("/(tabs)/explore")} />
             </View>
-            {openRestaurants.map((r) => (
+            {popular.map((r) => (
               <RestaurantCard key={r.id} restaurant={r} />
             ))}
+
+            {dishes.length > 0 ? (
+              <>
+                <View style={{ marginTop: 10, marginBottom: 12 }}>
+                  <SectionHeader title="Popular dishes" />
+                </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+                  {dishes.map((d) => (
+                    <Pressable
+                      key={d.id}
+                      onPress={() => router.push(`/restaurant/${d.restaurantId}`)}
+                      style={{ width: 160, borderWidth: 1, borderColor: C.border, borderRadius: 16, overflow: "hidden", backgroundColor: "#FFFFFF" }}
+                    >
+                      {d.image_url ? (
+                        <Image source={{ uri: d.image_url }} style={{ width: "100%", height: 100 }} resizeMode="cover" />
+                      ) : (
+                        <View style={{ width: "100%", height: 100, backgroundColor: C.lavender, alignItems: "center", justifyContent: "center" }}>
+                          <Text style={{ fontSize: 28, fontWeight: "800", color: C.royalPurple }}>{d.name.slice(0, 1)}</Text>
+                        </View>
+                      )}
+                      <View style={{ padding: 10 }}>
+                        <Text style={{ fontSize: 13, fontWeight: "700", color: C.text }} numberOfLines={2}>{d.name}</Text>
+                        <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 2 }} numberOfLines={1}>{d.restaurantName}</Text>
+                        <Text style={{ fontSize: 13, fontWeight: "800", color: C.text, marginTop: 4 }}>{inr(d.price_paise)}</Text>
+                      </View>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </>
+            ) : null}
+
+            {sponsored.length > 0 ? (
+              <>
+                <View style={{ marginTop: 22, marginBottom: 12 }}>
+                  <SectionHeader title="Featured" />
+                </View>
+                {sponsored.map((r) => (
+                  <View key={r.id}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: -6, zIndex: 1, paddingLeft: 4 }}>
+                      <Star size={12} color={C.orange} fill={C.orange} />
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: C.orange }}>Sponsored</Text>
+                    </View>
+                    <RestaurantCard restaurant={r} />
+                  </View>
+                ))}
+              </>
+            ) : null}
+
             {favouriteRestaurants.length > 0 ? (
               <>
                 <View style={{ marginTop: 10, marginBottom: 12 }}>
@@ -288,11 +460,7 @@ export default function Home() {
                 ))}
               </>
             ) : null}
-            {restaurants.some((r) => !r.is_open) ? (
-              <Text style={{ fontSize: 12, color: C.textSecondary, marginBottom: 24 }}>
-                Closed restaurants are shown as closed and cannot be ordered from.
-              </Text>
-            ) : null}
+            <View style={{ height: 24 }} />
           </>
         )}
       </View>

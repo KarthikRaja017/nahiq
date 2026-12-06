@@ -177,7 +177,7 @@ class MenuItemUpdate(BaseModel):
 
 class UploadSignIn(BaseModel):
     restaurant_id: int
-    kind: str  # menu|logo|cover|fssai
+    kind: str  # menu|logo|cover|fssai|gallery|product|variant|addon|banner|offer|cuisine|zone
     filename: str
     content_type: str
     size_bytes: int = Field(gt=0)
@@ -185,8 +185,9 @@ class UploadSignIn(BaseModel):
     @field_validator("kind")
     @classmethod
     def _kind(cls, v):
-        if v not in {"menu", "logo", "cover", "fssai"}:
-            raise ValueError("kind must be menu, logo, cover or fssai")
+        if v not in {"menu", "logo", "cover", "fssai", "gallery", "product",
+                     "variant", "addon", "banner", "offer", "cuisine", "zone"}:
+            raise ValueError("kind must be menu, logo, cover, fssai, gallery, product, variant, addon, banner, offer, cuisine or zone")
         return v
 
 
@@ -233,7 +234,11 @@ class OrderCreate(BaseModel):
     cart_id: Optional[int] = None
     restaurant_id: int
     outlet_id: Optional[int] = None
-    pickup_slot_id: int
+    # Phase 1 — Quick Pickup (default) needs no slot; scheduled pickup
+    # requires a slot AND a scheduled_pickup_at.
+    pickup_slot_id: Optional[int] = None
+    pickup_mode: str = "quick"  # quick|scheduled
+    scheduled_pickup_at: Optional[datetime] = None
     payment_method: str = "UPI"
     items: Optional[list[OrderItemIn]] = None
     idempotency_key: Optional[str] = None
@@ -422,6 +427,9 @@ class CouponCreate(BaseModel):
     max_uses: Optional[int] = Field(default=None, gt=0)
     valid_from: Optional[datetime] = None
     valid_until: Optional[datetime] = None
+    # Phase 1 — who funds the offer: restaurant_funded | nahiq_funded.
+    funding_source: str = "restaurant_funded"
+    image_url: Optional[str] = None
 
     @field_validator("discount_value")
     @classmethod
@@ -496,6 +504,150 @@ class PasswordResetConfirmIn(BaseModel):
 class WaitlistIn(BaseModel):
     email: EmailStr
     source: str = "homepage"
+
+
+# ---------- Phase 1: customisation engine / zones / capacity / images ----------
+
+class CustomizationOptionIn(BaseModel):
+    name: str
+    extra_price_paise: int = Field(default=0, ge=0)
+    is_available: bool = True
+    is_default: bool = False
+    display_order: int = 0
+    image_url: Optional[str] = None
+
+
+class CustomizationOptionUpdate(BaseModel):
+    name: Optional[str] = None
+    extra_price_paise: Optional[int] = Field(default=None, ge=0)
+    is_available: Optional[bool] = None
+    is_default: Optional[bool] = None
+    display_order: Optional[int] = None
+    image_url: Optional[str] = None
+
+
+class CustomizationConditionIn(BaseModel):
+    depends_on_option_id: Optional[str] = None
+    depends_on_group_id: Optional[str] = None
+    operator: str = "selected"  # selected|not_selected
+
+
+class CustomizationGroupIn(BaseModel):
+    name: str
+    description: Optional[str] = None
+    selection_type: str = "single"  # single|multi|text
+    required: bool = False
+    min_selections: int = Field(default=0, ge=0)
+    max_selections: Optional[int] = Field(default=None, ge=1)
+    display_order: int = 0
+    options: list[CustomizationOptionIn] = []
+    conditions: list[CustomizationConditionIn] = []
+
+    @field_validator("selection_type")
+    @classmethod
+    def _sel(cls, v):
+        if v not in {"single", "multi", "text"}:
+            raise ValueError("selection_type must be single, multi or text")
+        return v
+
+
+class CustomizationGroupUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    selection_type: Optional[str] = None
+    required: Optional[bool] = None
+    min_selections: Optional[int] = Field(default=None, ge=0)
+    max_selections: Optional[int] = None
+    display_order: Optional[int] = None
+    is_active: Optional[bool] = None
+
+
+class ProductGroupAttachIn(BaseModel):
+    group_id: str
+    display_order: int = 0
+    overrides: Optional[dict] = None
+
+
+class CustomizationTemplateIn(BaseModel):
+    name: str
+    is_shared: bool = False
+    group_ids: list[str] = []
+
+
+class TemplateAttachIn(BaseModel):
+    template_id: str
+    menu_item_ids: list[int]
+
+
+class ZoneIn(BaseModel):
+    name: str
+    slug: Optional[str] = None
+    type: str = "other"  # college|it_park|corporate|food_court|other
+    city: Optional[str] = None
+    area: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    pickup_points: Optional[Any] = None
+    operating_rules: Optional[Any] = None
+    is_active: bool = True
+
+    @field_validator("type")
+    @classmethod
+    def _type(cls, v):
+        if v not in {"college", "it_park", "corporate", "food_court", "other"}:
+            raise ValueError("type must be college, it_park, corporate, food_court or other")
+        return v
+
+
+class ZoneUpdate(BaseModel):
+    name: Optional[str] = None
+    type: Optional[str] = None
+    city: Optional[str] = None
+    area: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    pickup_points: Optional[Any] = None
+    operating_rules: Optional[Any] = None
+    is_active: Optional[bool] = None
+
+
+class KitchenCapacityIn(BaseModel):
+    max_concurrent_orders: int = Field(default=10, ge=1)
+    max_orders_per_15min: int = Field(default=5, ge=1)
+    staff_count: int = Field(default=2, ge=1)
+    counter_count: int = Field(default=1, ge=1)
+    busy_mode: bool = False
+    ordering_paused: bool = False
+
+
+class PrepTimeRuleIn(BaseModel):
+    menu_item_id: Optional[int] = None
+    category: Optional[str] = None
+    base_prep_minutes: int = Field(gt=0)
+
+
+class ImageAssetIn(BaseModel):
+    owner_type: str  # restaurant|menu_item|coupon|zone|platform
+    owner_id: str
+    kind: str  # logo|cover|gallery|product|variant|addon|banner|offer|ad|cuisine|zone
+    storage_path: str
+    url: Optional[str] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    alt_text: Optional[str] = None
+    sort_order: int = 0
+    is_public: bool = True
+
+
+class PickupPassOut(BaseModel):
+    order_id: int
+    qr_token: str
+    otp: str
+    expires_at: Optional[datetime] = None
+
+
+class PickupQrVerifyIn(BaseModel):
+    qr_token: str
 
 
 class ReviewReportIn(BaseModel):

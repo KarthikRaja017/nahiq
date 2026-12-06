@@ -2,7 +2,9 @@
 reservation, idempotency), the status state machine, and pickup OTP
 verification. Routers stay thin; all rules live here.
 """
+import hashlib
 import json
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
@@ -11,9 +13,13 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import generate_otp
 from app.models import (Cart, ItemAddon, ItemVariant, MenuItem, Order, OrderItem,
-                        OrderStatusHistory, PickupReservation, PickupToken,
-                        PickupVerification, Restaurant)
+                        OrderItemCustomization, OrderStatusHistory,
+                        PickupPass, PickupReservation, PickupToken,
+                        PickupVerification, Restaurant,
+                        ScheduledPickupReservation)
+from app.services import customisation as customisation_engine
 from app.services import pickup_service
+from app.services import ready_time
 from app.services.compliance import fssai_expired
 from app.services.coupons import validate_coupon
 
@@ -190,9 +196,10 @@ def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
     if not raw_items:
         raise HTTPException(status_code=400, detail="Order has no items")
 
-    # Server recomputes totals from menu prices + variant/add-on deltas —
-    # never trusts client totals (data.subtotal_paise / data.total_paise /
-    # per-item unit_price_paise are ignored entirely).
+    # Server recomputes totals from menu prices + variant/add-on deltas +
+    # customisation-group deltas — never trusts client totals
+    # (data.subtotal_paise / data.total_paise / per-item unit_price_paise
+    # are ignored entirely).
     subtotal = 0
     lines = []
     max_prep = 0
@@ -203,11 +210,15 @@ def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
         if not item.is_available:
             raise HTTPException(status_code=400, detail=f"Menu item {item.name} is unavailable")
         delta, normalised = price_customisations(db, item, raw.get("customisations"))
+        # Phase 1 customisation groups: validated + priced server-side.
+        group_delta, snapshots = customisation_engine.validate_and_price(
+            db, item.id, item.name, raw.get("customisations"))
+        delta += group_delta
         unit_price = item.price_paise + delta
         line_total = unit_price * raw["quantity"]
         subtotal += line_total
         max_prep = max(max_prep, item.prep_time_minutes or 0)
-        lines.append((item, raw, unit_price, line_total, normalised))
+        lines.append((item, raw, unit_price, line_total, normalised, snapshots))
     # Coupon (if any) is validated server-side against the computed subtotal.
     discount = 0
     coupon = None
@@ -218,27 +229,69 @@ def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
     gst = round(discounted_subtotal * settings.GST_RATE)
     total = discounted_subtotal + gst
 
+    # Phase 1 pickup mode. Quick Pickup (default) needs no slot: the
+    # ready-time engine decides whether the kitchen can meet it — an
+    # unfulfillable Quick Pickup is refused with a suggested scheduled
+    # time. Scheduled pickup requires a slot + time, revalidated against
+    # the 15-minute window capacity.
+    pickup_mode = (getattr(data, "pickup_mode", None) or "quick").lower()
+    if pickup_mode not in ("quick", "scheduled"):
+        raise HTTPException(status_code=400, detail="pickup_mode must be quick or scheduled")
+    scheduled_at = getattr(data, "scheduled_pickup_at", None)
+    if scheduled_at is not None and scheduled_at.tzinfo is None:
+        scheduled_at = scheduled_at.replace(tzinfo=timezone.utc)
+    if pickup_mode == "scheduled":
+        if not data.pickup_slot_id or not scheduled_at:
+            raise HTTPException(status_code=400,
+                                detail="Scheduled pickup needs a pickup slot and a scheduled time")
+        if scheduled_at <= datetime.now(timezone.utc) + timedelta(minutes=10):
+            raise HTTPException(status_code=400,
+                                detail="Scheduled pickup must be at least 10 minutes from now")
+        if not ready_time.scheduled_window_has_capacity(db, restaurant, scheduled_at):
+            raise HTTPException(status_code=409,
+                                detail="That pickup window is full — please choose another time")
+    else:
+        estimate = ready_time.estimate_ready_time(
+            db, restaurant, [{"menu_item_id": r["menu_item_id"], "quantity": r["quantity"]}
+                             for r in raw_items])
+        if not estimate["quick_pickup_available"]:
+            raise HTTPException(
+                status_code=422,
+                detail="Quick Pickup is not available right now — the kitchen is at capacity. "
+                       f"Try a scheduled pickup"
+                       + (f" from {estimate['suggested_scheduled_time']}" if estimate["suggested_scheduled_time"] else ""))
+
     # One transaction: order + items + slot reservation + pickup token.
     order = Order(user_id=user.id, restaurant_id=restaurant_id, outlet_id=data.outlet_id,
                   cart_id=data.cart_id, pickup_slot_id=data.pickup_slot_id,
+                  pickup_mode=pickup_mode, scheduled_pickup_at=scheduled_at,
                   status="PENDING_ACCEPTANCE", payment_status="PENDING",
                   payment_method=data.payment_method, subtotal_paise=subtotal,
                   discount_paise=discount, coupon_code=coupon_code,
                   gst_paise=gst, total_paise=total, idempotency_key=idempotency_key)
     db.add(order)
     db.flush()
-    for item, raw, unit_price, line_total, normalised in lines:
-        db.add(OrderItem(order_id=order.id, menu_item_id=item.id,
-                         item_name_snapshot=item.name, unit_price_paise=unit_price,
-                         quantity=raw["quantity"],
-                         customisations=json.dumps(normalised) if normalised else None,
-                         line_total_paise=line_total))
+    for item, raw, unit_price, line_total, normalised, snapshots in lines:
+        oi = OrderItem(order_id=order.id, menu_item_id=item.id,
+                       item_name_snapshot=item.name, unit_price_paise=unit_price,
+                       quantity=raw["quantity"],
+                       customisations=json.dumps(normalised) if normalised else None,
+                       line_total_paise=line_total)
+        db.add(oi)
+        db.flush()
+        # Snapshot rows are written per order line (names + prices frozen).
+        if snapshots:
+            customisation_engine.save_snapshots(db, oi.id, snapshots, raw["quantity"])
     if coupon is not None:
         # Increment inside the transaction: a later failure (e.g. slot full)
         # rolls the whole order — and this increment — back.
         coupon.used_count = (coupon.used_count or 0) + 1
     # Raises 409 if the slot is full — whole transaction rolls back.
-    pickup_service.reserve_slot(db, data.pickup_slot_id, order.id, restaurant_id)
+    # Quick Pickup has no slot to reserve.
+    if data.pickup_slot_id:
+        pickup_service.reserve_slot(db, data.pickup_slot_id, order.id, restaurant_id)
+    if pickup_mode == "scheduled" and scheduled_at is not None:
+        ready_time.reserve_scheduled(db, order.id, restaurant_id, scheduled_at)
     # Pickup OTP: created now; expiry is refreshed to now+15min when READY.
     db.add(PickupToken(order_id=order.id, code=generate_otp(),
                        expires_at=datetime.now(timezone.utc) + timedelta(minutes=settings.PICKUP_TOKEN_TTL_MINUTES)))
@@ -270,12 +323,78 @@ def transition_status(db: Session, order: Order, new_status: str, user, reason: 
     _record_history(db, order, old, new_status, user.id, reason)
     if new_status in ("REJECTED", "CANCELLED"):
         pickup_service.release_slot(db, order.id)
+        for row in (db.query(ScheduledPickupReservation)
+                    .filter_by(order_id=order.id, status="reserved").all()):
+            row.status = "released"
+        db.flush()
     if new_status == "READY":
         # Pickup OTP becomes live now: fresh code, 15-minute expiry.
         token = _active_token(db, order.id)
         if token:
             token.code = generate_otp()
             token.expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.PICKUP_TOKEN_TTL_MINUTES)
+    db.flush()
+    db.refresh(order)
+    return order
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def issue_pickup_pass(db: Session, order: Order, user) -> dict:
+    """Issue (or re-issue) the single-use Quick Pickup Pass for a READY
+    order: a QR token + an OTP. Only SHA-256 hashes are stored; the raw
+    values are returned once and never stored. Re-issuing invalidates
+    any previous unused pass for the order. The OTP is also written to
+    the active PickupToken so the OTP channel shows the same code."""
+    if order.status != "READY":
+        raise HTTPException(status_code=400,
+                            detail=f"Order is {order.status} — a pickup pass is issued only when READY")
+    qr_token = secrets.token_urlsafe(24)
+    otp = generate_otp()
+    for old in (db.query(PickupPass).filter_by(order_id=order.id)
+                .filter(PickupPass.used_at.is_(None)).all()):
+        db.delete(old)
+    db.add(PickupPass(order_id=order.id, qr_token_hash=_hash(qr_token),
+                      otp_hash=_hash(otp), method="qr"))
+    token = _active_token(db, order.id)
+    if token:
+        token.code = otp
+        token.expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.PICKUP_TOKEN_TTL_MINUTES)
+    db.flush()
+    return {"order_id": order.id, "qr_token": qr_token, "otp": otp,
+            "expires_at": (token.expires_at.isoformat() if token else None)}
+
+
+def verify_pickup_qr(db: Session, order: Order, qr_token: str, verified_by) -> Order:
+    """Verify a Quick Pickup Pass by QR token. Single-use: the pass is
+    consumed and the order leaves READY, so any second attempt — same
+    token or a new one — is rejected."""
+    if order.status != "READY":
+        raise HTTPException(status_code=400, detail=f"Order is {order.status}, not READY for pickup")
+    token_hash = _hash(qr_token)
+    passed = (db.query(PickupPass).filter_by(order_id=order.id, qr_token_hash=token_hash)
+              .order_by(PickupPass.id.desc()).first())
+    if not passed or passed.used_at is not None:
+        raise HTTPException(status_code=400, detail="Invalid or already-used pickup pass")
+    now = datetime.now(timezone.utc)
+    passed.used_at = now
+    passed.verified_by = verified_by.id
+    passed.method = "qr"
+    token = _active_token(db, order.id)
+    if token:
+        token.is_used = True
+        token.used_at = now
+    old = order.status
+    order.status = "COLLECTED"
+    _record_history(db, order, old, "COLLECTED", verified_by.id)
+    reservation = db.query(PickupReservation).filter_by(order_id=order.id, status="reserved").first()
+    if reservation:
+        reservation.status = "fulfilled"
+    for row in (db.query(ScheduledPickupReservation)
+                .filter_by(order_id=order.id, status="reserved").all()):
+        row.status = "fulfilled"
     db.flush()
     db.refresh(order)
     return order
@@ -299,12 +418,21 @@ def verify_pickup(db: Session, order: Order, otp: str, verified_by) -> Order:
     token.used_at = now
     db.add(PickupVerification(order_id=order.id, token_id=token.id,
                               verified_by=verified_by.id, method="otp", verified_at=now))
+    # Consume any unused QR pass for this order as well — one pickup,
+    # one verification, whichever channel was used.
+    for passed in (db.query(PickupPass).filter_by(order_id=order.id)
+                   .filter(PickupPass.used_at.is_(None)).all()):
+        passed.used_at = now
+        passed.verified_by = verified_by.id
     old = order.status
     order.status = "COLLECTED"
     _record_history(db, order, old, "COLLECTED", verified_by.id)
     reservation = db.query(PickupReservation).filter_by(order_id=order.id, status="reserved").first()
     if reservation:
         reservation.status = "fulfilled"
+    for row in (db.query(ScheduledPickupReservation)
+                .filter_by(order_id=order.id, status="reserved").all()):
+        row.status = "fulfilled"
     db.flush()
     db.refresh(order)
     return order

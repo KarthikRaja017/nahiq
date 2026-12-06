@@ -7,14 +7,34 @@ from app.core.database import get_db
 from app.core.deps import (SUPER_ADMIN, can_access_order, can_access_restaurant,
                            get_current_user, log_audit, visible_restaurant_ids)
 from app.core.rate_limit import ORDER_CREATE_LIMIT, limiter
-from app.models import Invoice, Order, PickupToken, User
-from app.schemas import OrderCreate, OrderStatusUpdate, PickupVerifyIn
+from app.models import (Invoice, Order, OrderItemCustomization, OrderStatusHistory,
+                        PickupToken, User)
+from app.schemas import OrderCreate, OrderStatusUpdate, PickupQrVerifyIn, PickupVerifyIn
 from app.serializers import order_out
 from app.services import order_service
 from app.services.invoices import (generate_order_invoice, invoice_html,
                                    invoice_out)
 
 router = APIRouter(prefix="/orders", tags=["orders"])
+
+
+def _snapshots(db, order):
+    """Frozen customisation selections per order line (Phase 1)."""
+    out = {}
+    ids = [i.id for i in order.items]
+    if not ids:
+        return out
+    rows = db.query(OrderItemCustomization).filter(
+        OrderItemCustomization.order_item_id.in_(ids)).all()
+    for row in rows:
+        out.setdefault(row.order_item_id, []).append(
+            {"group_name": row.group_name, "option_name": row.option_name,
+             "extra_price_paise": row.extra_price_paise, "quantity": row.quantity})
+    return out
+
+
+def _out(db, order, pickup_otp=None):
+    return order_out(order, pickup_otp=pickup_otp, item_customisations=_snapshots(db, order))
 
 
 def _can_read_order(user: User, order: Order, db: Session) -> bool:
@@ -47,7 +67,7 @@ def create_order(request: Request, data: OrderCreate, user: User = Depends(get_c
         db.rollback()
         raise
     db.refresh(order)
-    return order_out(order, pickup_otp=_active_otp(db, order.id))
+    return _out(db, order, pickup_otp=_active_otp(db, order.id))
 
 
 @router.get("")
@@ -73,7 +93,7 @@ def list_orders(mine: bool = False, restaurant_id: int | None = None,
         if mine:
             query = query.filter_by(user_id=user.id)
     orders = query.order_by(Order.id.desc()).all()
-    return [order_out(o) for o in orders]
+    return [_out(db, o) for o in orders]
 
 
 @router.get("/{oid}/invoice")
@@ -116,7 +136,7 @@ def get_order(oid: int, user: User = Depends(get_current_user), db: Session = De
     if not _can_read_order(user, order, db):
         raise HTTPException(status_code=403, detail="Not allowed to read this order")
     otp = _active_otp(db, order.id) if (order.user_id == user.id or user.role == SUPER_ADMIN) else None
-    return order_out(order, pickup_otp=otp)
+    return _out(db, order, pickup_otp=otp)
 
 
 @router.patch("/{oid}/status")
@@ -142,7 +162,7 @@ def update_status(oid: int, data: OrderStatusUpdate, user: User = Depends(get_cu
         db.rollback()
         raise
     db.refresh(order)
-    return order_out(order)
+    return _out(db, order)
 
 
 @router.post("/{oid}/pickup-verify")
@@ -158,4 +178,55 @@ def pickup_verify(oid: int, data: PickupVerifyIn, user: User = Depends(get_curre
         db.rollback()
         raise
     db.refresh(order)
-    return order_out(order)
+    return _out(db, order)
+
+
+@router.post("/{oid}/pickup-pass", status_code=201)
+def issue_pickup_pass(oid: int, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
+    """Issue the single-use Quick Pickup Pass (QR token + OTP) for a READY
+    order. The raw values are returned ONCE — only hashes are stored.
+    The customer (owner) or staff in scope may issue it."""
+    order = _order_or_404(db, oid)
+    if not _can_read_order(user, order, db):
+        raise HTTPException(status_code=403, detail="Not allowed to issue a pickup pass for this order")
+    try:
+        result = order_service.issue_pickup_pass(db, order, user)
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    return result
+
+
+@router.post("/{oid}/pickup-verify-qr")
+def pickup_verify_qr(oid: int, data: PickupQrVerifyIn, user: User = Depends(get_current_user),
+                     db: Session = Depends(get_db)):
+    """Staff verifies a pickup by scanning the customer's QR pass.
+    Single-use: a second attempt with the same (or any) token is
+    rejected once the order leaves READY."""
+    order = _order_or_404(db, oid)
+    if not _can_read_order(user, order, db):
+        raise HTTPException(status_code=403, detail="Not allowed to verify this order")
+    try:
+        order = order_service.verify_pickup_qr(db, order, data.qr_token, user)
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    db.refresh(order)
+    return _out(db, order)
+
+
+@router.get("/{oid}/history")
+def order_history(oid: int, user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    order = _order_or_404(db, oid)
+    if not _can_read_order(user, order, db):
+        raise HTTPException(status_code=403, detail="Not allowed to read this order")
+    rows = (db.query(OrderStatusHistory).filter_by(order_id=oid)
+            .order_by(OrderStatusHistory.id).all())
+    return [{"id": r.id, "from_status": r.from_status, "to_status": r.to_status,
+             "changed_by": r.changed_by, "reason": r.reason,
+             "created_at": r.created_at.isoformat() if r.created_at else None}
+            for r in rows]

@@ -8,13 +8,17 @@ import { useAuth } from "../../src/store/auth";
 import { usePreferences } from "../../src/store/preferences";
 import { RestaurantCard } from "../../src/components/RestaurantCard";
 import { C, Chip, EmptyState, ErrorView, LoadingView } from "../../src/components/ui";
+import { inr } from "../../src/lib/format";
 
-type SortKey = "relevance" | "rating" | "pickup";
+type SortKey = "relevance" | "rating" | "pickup" | "price";
 const SORTS: { key: SortKey; label: string }[] = [
   { key: "relevance", label: "Relevance" },
   { key: "rating", label: "Top rated" },
   { key: "pickup", label: "Fastest pickup" },
+  { key: "price", label: "Price: low to high" },
 ];
+
+const SUGGESTED = ["Biryani", "Dosa", "Chicken 65", "Paneer butter masala", "Cold coffee", "Meals"];
 
 export default function SearchScreen() {
   const router = useRouter();
@@ -39,16 +43,46 @@ export default function SearchScreen() {
       }),
   });
 
+  // Dish-level search: fetch menus for the candidate restaurants and
+  // match dish names / categories against the query.
+  const dishQuery = useQuery({
+    queryKey: ["dish-search", q.trim().toLowerCase(), (query.data ?? []).slice(0, 6).map((r) => r.id).join(",")],
+    queryFn: async () => {
+      const term = q.trim().toLowerCase();
+      if (!term) return [];
+      const restaurants = (query.data ?? []).slice(0, 6);
+      const menus = await Promise.all(
+        restaurants.map((r) => api.getRestaurantMenu(String(r.id)).catch(() => null)),
+      );
+      const dishes: { id: string; name: string; price_paise: number; restaurantId: string; restaurantName: string }[] = [];
+      menus.forEach((m, i) => {
+        if (!m) return;
+        const all = [...(m.categories ?? []).flatMap((c) => c.items), ...(m.uncategorised ?? [])];
+        for (const item of all) {
+          if (!item.is_available) continue;
+          if (item.name.toLowerCase().includes(term) || (item.description ?? "").toLowerCase().includes(term)) {
+            dishes.push({
+              id: String(item.id), name: item.name, price_paise: item.price_paise,
+              restaurantId: String(restaurants[i].id), restaurantName: restaurants[i].name,
+            });
+          }
+        }
+      });
+      return dishes.slice(0, 8);
+    },
+    enabled: Boolean(q.trim()) && (query.data ?? []).length > 0,
+    staleTime: 30_000,
+  });
+  const dishes = dishQuery.data ?? [];
+
   const results = useMemo(() => {
     let list = query.data ?? [];
     if (openOnly) list = list.filter((r) => r.is_open && r.accepts_orders);
-    // Veg-only and dish-level search need menu data the list endpoint does not
-    // return; veg-only is applied on the restaurant list as a best-effort
-    // note below, and dish search happens on the restaurant page.
+    if (vegOnly) list = list.filter((r) => r.is_veg);
     if (sort === "rating") list = [...list].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
     if (sort === "pickup") list = [...list].sort((a, b) => (a.avg_pickup_minutes ?? 999) - (b.avg_pickup_minutes ?? 999));
     return list;
-  }, [query.data, openOnly, sort]);
+  }, [query.data, openOnly, vegOnly, sort]);
 
   const submit = () => {
     addHistory(q);
@@ -67,7 +101,7 @@ export default function SearchScreen() {
             onChangeText={setQ}
             onSubmitEditing={submit}
             returnKeyType="search"
-            placeholder="Restaurants or dishes…"
+            placeholder="Restaurants, dishes or cuisines…"
             placeholderTextColor={C.textSecondary}
           />
           {q ? (
@@ -86,61 +120,100 @@ export default function SearchScreen() {
         </ScrollView>
         {vegOnly ? (
           <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 8 }}>
-            Veg filter: the restaurant list does not carry menu data, so veg filtering is applied on each
-            restaurant&apos;s menu page.
+            Veg filter shows fully-veg restaurants; veg dishes at other restaurants are marked on the menu page.
           </Text>
         ) : null}
       </View>
 
-      {history.length > 0 && !q ? (
-        <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-            <Text style={{ fontSize: 14, fontWeight: "700", color: C.text }}>Recent searches</Text>
-            <Pressable onPress={clearHistory}>
-              <Text style={{ fontSize: 13, color: C.royalPurple, fontWeight: "700" }}>Clear</Text>
-            </Pressable>
-          </View>
+      {!q ? (
+        <ScrollView style={{ paddingHorizontal: 16 }}>
+          {history.length > 0 ? (
+            <View style={{ paddingBottom: 8 }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <Text style={{ fontSize: 14, fontWeight: "700", color: C.text }}>Recent searches</Text>
+                <Pressable onPress={clearHistory}>
+                  <Text style={{ fontSize: 13, color: C.royalPurple, fontWeight: "700" }}>Clear</Text>
+                </Pressable>
+              </View>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+                {history.map((h) => (
+                  <Pressable
+                    key={h}
+                    onPress={() => {
+                      setQ(h);
+                      addHistory(h);
+                    }}
+                    style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 9999, backgroundColor: C.lavender }}
+                  >
+                    <Text style={{ fontSize: 13, color: C.primaryPurple, fontWeight: "600" }}>{h}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ) : null}
+          <Text style={{ fontSize: 14, fontWeight: "700", color: C.text, marginTop: 12 }}>Suggested searches</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-            {history.map((h) => (
+            {SUGGESTED.map((s) => (
               <Pressable
-                key={h}
+                key={s}
                 onPress={() => {
-                  setQ(h);
-                  addHistory(h);
+                  setQ(s);
+                  addHistory(s);
                 }}
-                style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 9999, backgroundColor: C.lavender }}
+                style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 9999, borderWidth: 1, borderColor: C.border }}
               >
-                <Text style={{ fontSize: 13, color: C.primaryPurple, fontWeight: "600" }}>{h}</Text>
+                <Text style={{ fontSize: 13, color: C.text, fontWeight: "600" }}>{s}</Text>
               </Pressable>
             ))}
           </View>
-        </View>
-      ) : null}
-
-      <FlatList
-        data={results}
-        keyExtractor={(r) => r.id}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
-        ListEmptyComponent={
-          query.isPending ? (
-            <LoadingView />
-          ) : query.isError ? (
-            <ErrorView message={errorMessage(query.error)} onRetry={() => void query.refetch()} />
-          ) : (
-            <EmptyState
-              title="No matches"
-              body="Try a different spelling, cuisine or area — or browse all restaurants from Home."
-              actionLabel="Browse all"
-              onAction={() => {
-                setQ("");
-                setCuisine(null);
-                router.push("/(tabs)");
-              }}
-            />
-          )
-        }
-        renderItem={({ item }) => <RestaurantCard restaurant={item} />}
-      />
+        </ScrollView>
+      ) : (
+        <FlatList
+          data={results}
+          keyExtractor={(r) => r.id}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
+          ListHeaderComponent={
+            dishes.length > 0 ? (
+              <View style={{ marginBottom: 16 }}>
+                <Text style={{ fontSize: 15, fontWeight: "700", color: C.text, marginBottom: 10 }}>Dishes</Text>
+                {dishes.map((d) => (
+                  <Pressable
+                    key={`${d.restaurantId}-${d.id}`}
+                    onPress={() => router.push(`/restaurant/${d.restaurantId}`)}
+                    style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 10, borderBottomWidth: 1, borderColor: C.border }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 14, fontWeight: "700", color: C.text }}>{d.name}</Text>
+                      <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 2 }}>{d.restaurantName}</Text>
+                    </View>
+                    <Text style={{ fontSize: 14, fontWeight: "700", color: C.text }}>{inr(d.price_paise)}</Text>
+                  </Pressable>
+                ))}
+                <Text style={{ fontSize: 15, fontWeight: "700", color: C.text, marginTop: 16 }}>Restaurants</Text>
+              </View>
+            ) : undefined
+          }
+          ListEmptyComponent={
+            query.isPending ? (
+              <LoadingView />
+            ) : query.isError ? (
+              <ErrorView message={errorMessage(query.error)} onRetry={() => void query.refetch()} />
+            ) : (
+              <EmptyState
+                title="No matches"
+                body="Try a different spelling, cuisine or area — or browse all restaurants from Home."
+                actionLabel="Browse all"
+                onAction={() => {
+                  setQ("");
+                  setCuisine(null);
+                  router.push("/(tabs)");
+                }}
+              />
+            )
+          }
+          renderItem={({ item }) => <RestaurantCard restaurant={item} />}
+        />
+      )}
     </View>
   );
 }

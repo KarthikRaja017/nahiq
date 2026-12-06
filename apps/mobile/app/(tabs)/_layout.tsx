@@ -1,11 +1,13 @@
 import React from "react";
 import { Tabs } from "expo-router";
-import { Home, Map as MapIcon, Search, ShoppingBag, User } from "lucide-react-native";
+import { Home, Compass, ShoppingCart, ShoppingBag, User } from "lucide-react-native";
 import { tokens } from "@nahiq/design-system";
+import { useCart } from "../../src/store/cart";
 
 const C = tokens.colors;
 
 export default function TabsLayout() {
+  const cartCount = useCart((s) => s.itemCount());
   return (
     <Tabs
       screenOptions={{
@@ -23,17 +25,18 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="search"
+        name="explore"
         options={{
-          title: "Search",
-          tabBarIcon: ({ color, size }) => <Search size={size} color={String(color ?? C.primaryPurple)} />,
+          title: "Explore",
+          tabBarIcon: ({ color, size }) => <Compass size={size} color={String(color ?? C.primaryPurple)} />,
         }}
       />
       <Tabs.Screen
-        name="map"
+        name="cart"
         options={{
-          title: "Map",
-          tabBarIcon: ({ color, size }) => <MapIcon size={size} color={String(color ?? C.primaryPurple)} />,
+          title: "Cart",
+          tabBarBadge: cartCount > 0 ? cartCount : undefined,
+          tabBarIcon: ({ color, size }) => <ShoppingCart size={size} color={String(color ?? C.primaryPurple)} />,
         }}
       />
       <Tabs.Screen
@@ -46,10 +49,14 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="profile"
         options={{
-          title: "Profile",
+          title: "Account",
           tabBarIcon: ({ color, size }) => <User size={size} color={String(color ?? C.primaryPurple)} />,
         }}
       />
+      {/* Kept as screens, hidden from the tab bar: the tab bar is exactly
+          five items (Home, Explore, Cart, Orders, Account). */}
+      <Tabs.Screen name="search" options={{ href: null }} />
+      <Tabs.Screen name="map" options={{ href: null }} />
     </Tabs>
   );
 }

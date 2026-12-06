@@ -50,6 +50,11 @@ export function RestaurantCard({
           </Text>
         </View>
       )}
+      {restaurant.sponsored ? (
+        <View style={{ position: "absolute", top: 10, left: 10, backgroundColor: C.orange, borderRadius: 9999, paddingHorizontal: 9, paddingVertical: 4 }}>
+          <Text style={{ color: "#FFFFFF", fontSize: 11, fontWeight: "800" }}>Sponsored</Text>
+        </View>
+      ) : null}
       <View style={{ padding: 14 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
           <View style={{ flex: 1, paddingRight: 8 }}>

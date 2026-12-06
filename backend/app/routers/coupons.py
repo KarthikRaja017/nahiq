@@ -22,6 +22,8 @@ def _coupon_out(c: Coupon) -> dict:
             "discount_type": c.discount_type, "discount_value": c.discount_value,
             "min_order_paise": c.min_order_paise, "max_uses": c.max_uses,
             "used_count": c.used_count,
+            "funding_source": getattr(c, "funding_source", "restaurant_funded"),
+            "image_url": getattr(c, "image_url", None),
             "valid_from": c.valid_from.isoformat() if c.valid_from else None,
             "valid_until": c.valid_until.isoformat() if c.valid_until else None,
             "is_active": c.is_active,
@@ -46,6 +48,8 @@ def create_coupon(data: CouponCreate, user: User = Depends(get_current_user),
                     discount_type=data.discount_type, discount_value=data.discount_value,
                     min_order_paise=data.min_order_paise, max_uses=data.max_uses,
                     valid_from=data.valid_from, valid_until=data.valid_until,
+                    funding_source=getattr(data, "funding_source", None) or "restaurant_funded",
+                    image_url=getattr(data, "image_url", None),
                     created_by=user.id)
     db.add(coupon)
     log_audit(db, user.id, "coupon.create", "coupon", None,

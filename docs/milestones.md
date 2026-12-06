@@ -266,6 +266,100 @@
   PENDING instead of moving money.
 - Full backend suite: 84 passed (79 + 5 new Phase 5 tests).
 
+## Phase 1 (enhancement) — Customisation, Ready-Time, Zones, Quick Pickup Pass ✅ DONE (2026-12-06)
+
+Migrations 010–012 (Postgres-compatible, `db/migrations/`):
+- **010_customisation.sql** — `customization_groups` (single|multi|text, required, min/max),
+  `customization_options` (extra price, availability, default, image), `customization_conditions`
+  (depends_on_option/group, selected|not_selected), `product_customization_groups` (attach + overrides),
+  `customization_templates` + `template_groups`/`template_options`,
+  `order_item_customizations` (names + prices snapshotted at order time).
+- **011_zones_capacity.sql** — `zones` (college|it_park|corporate|food_court|other, pickup points,
+  operating rules), `restaurant_zones`, `kitchen_capacity` (concurrent / per-15-min / staff /
+  counters / busy / paused), `prep_time_rules`, `scheduled_pickup_reservations`,
+  `pickup_passes` (SHA-256 hashes only — raw QR token / OTP never stored), `orders.pickup_mode` +
+  `orders.scheduled_pickup_at`.
+- **012_offers_images.sql** — `coupons.funding_source` (restaurant_funded|nahiq_funded) +
+  `image_url`; `image_assets` metadata (owner_type, kind logo|cover|gallery|product|variant|addon|
+  banner|offer|ad|cuisine|zone, storage_path, dimensions, alt text, sort order, is_public).
+
+Backend:
+- Customisation engine (`services/customisation.py`, `routers/customisations.py`): CRUD for
+  groups/options/conditions/templates, attach template to products (copy-on-attach — later edits
+  independent, conditions remapped to the copies), `GET /menu-items/{id}/customisations` returns
+  ONLY that product's groups, required first, with conditions; order-time validation (group/option
+  exists for the product, available, required present, min/max, conditions satisfied) + server-side
+  pricing — client totals rejected on mismatch.
+- Smart Ready-Time Engine (`services/ready_time.py`): estimate from live accepted/preparing orders,
+  per-item prep times (+ prep_time_rules overrides), kitchen capacity, staff/counters, busy mode,
+  scheduled orders in the window; overload → longer estimate, Quick Pickup disabled when it cannot
+  be met, suggested scheduled time. `GET /restaurants/{id}/ready-time` and
+  `GET /pickup/scheduled-availability` (only available 15-min windows).
+- Smart checkout: Quick Pickup default (no slot), Schedule for Later reveals date/time with only
+  available windows, revalidated before confirmation; scheduled orders reserve 15-min window
+  capacity (409 when full) and release it on cancel/reject.
+- Quick Pickup Pass: `POST /orders/{id}/pickup-pass` issues a single-use QR token + OTP when READY
+  (raw values returned once, hashes only stored); `POST /orders/{id}/pickup-verify-qr` verifies;
+  a second attempt is rejected (order no longer READY + pass consumed). OTP verification consumes
+  any unused pass too. `GET /orders/{id}/history` returns the status trail.
+- Zones (`routers/zones.py`): CRUD (Super Admin / City Manager), map restaurants, list restaurants
+  by zone, `zone_id` filter on `/restaurants/nearby` and `GET /restaurants`. Kitchen capacity +
+  prep-time rules endpoints (restaurant scope).
+- Images (`routers/images.py`): metadata CRUD, platform banners/cuisine/zone images (Super Admin);
+  signed-upload kinds extended (gallery, product, variant, addon, banner, offer, cuisine, zone).
+  Private files are never served via public URLs.
+- Coupons carry `funding_source`; restaurants expose `sponsored` (active sponsored add-on) in
+  discovery/list responses. Restaurant-facing promotions endpoints
+  (`GET/POST /restaurants/{id}/promotions` — request, NahiQ activates).
+- Full backend suite: 100 passed (84 existing + 16 new Phase 1 tests: customisation validation +
+  pricing, conditional questions incl. option-only conditions, template copy independence, ready-time overload, scheduled
+  overbooking prevention, QR/OTP single-use, status history, duplicate-order prevention, zones,
+  image metadata).
+- Live end-to-end smoke test (2026-12-06, temp SQLite DB, real uvicorn):
+  browse → customise (Size=Large → conditional "Choose a drink") → Quick
+  Pickup checkout → simulated payment → ACCEPTED → PREPARING → READY →
+  QR pickup pass → verified COLLECTED → second verification rejected (400);
+  server pricing ₹279 + 5% GST = ₹292.95; Idempotency-Key duplicate blocked.
+  38/38 steps passed. A real bug was found by the smoke test and fixed:
+  option-only conditions (no `depends_on_group_id`) never resolved — fixed
+  in `services/customisation.py` + mobile `CustomiseSheet`, with a new
+  regression test (`test_conditional_group_option_only_condition`).
+
+Customer mobile app (`apps/mobile`):
+- Bottom nav is exactly five items: Home, Explore, Cart, Orders, Account (Map/Search kept as
+  hidden routes, not tabs).
+- Home redesigned around the reference layout (zone/location header, greeting, search, category
+  circles, platform banner carousel when banners exist, near-you, quick pickup, restaurants with
+  offers, popular, popular dishes, Sponsored, favourites, recently viewed).
+- Explore: listing + cuisine categories + search/filters + sort (popularity, rating, price, ready
+  time) + veg/non-veg + currently-accepting + offers + distance within the selected zone.
+- Search screen: restaurant name, food item (dish-level results), cuisine, category; recent +
+  suggested searches, filters, sorting.
+- Restaurant details: favourite toggle, live ready-time estimate, available offers, pickup
+  instructions (counter), ratings + reviews, best sellers, only available items shown.
+- Product customisation: `CustomiseSheet` fetches ONLY that product's groups, required before
+  optional, single/multi/text, conditional questions working, dynamic price, required validation;
+  no groups → direct add. Cart lines carry images; editing customisations recalculates price.
+- Checkout redesigned (replaces the old screen): Quick Pickup default with dynamic ready time +
+  workload display, Schedule for Later reveals date/time only then, order summary with thumbnails,
+  pickup info, payment methods (UPI, cards, other online, Pay at Counter), full bill before payment,
+  processing / success / failure screens with retry, order confirmation. No promo banners in checkout.
+- Orders: live tracking, status history, QR/OTP pass when ready, support + cancellation per policy;
+  reorder re-checks availability and today's prices; reviews submit to the real API.
+- Account: My Orders, Favourites, Reorder, Ratings & Reviews, Notifications, My Profile, Payment
+  History, Help & Support, Account Settings.
+
+Restaurant dashboard (`apps/restaurant`):
+- Sidebar: Dashboard, Orders, Menu Management, Kitchen & Pickup, Offers & Coupons, Advertising,
+  Analytics & Reports, Customers, Outlet Management, Payments & Billing, Settings (existing pages
+  kept: Kitchen Display, Availability, Subscription, Staff, Onboarding).
+- Dashboard adds avg prep time, active offers, recent transactions. Orders show customisation
+  snapshots + pickup mode and verify by OTP or QR. Menu Management has the real Customisation
+  Builder (groups/options CRUD, reorder, enable/disable, customer preview, templates save/attach,
+  copy-on-attach) — the old localStorage-only groups are gone.
+- Kitchen & Pickup: operating hours, item prep-time rules, kitchen capacity, max orders per window,
+  pickup counters, busy mode, pause ordering, scheduled pickup limits.
+
 ## Milestones 5–9 — STILL TO DO
 - **M5 — Cart, pickup & order creation hardening:** server-side variant/add-on
   pricing, coupon endpoint + validation, cart API in the mobile app (currently

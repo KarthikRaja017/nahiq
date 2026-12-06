@@ -35,8 +35,16 @@ def _validate_lat_lng(lat: float, lng: float, label: str) -> None:
 
 def _enrich(db: Session, r: Restaurant, distance_km: float) -> dict:
     """Base restaurant payload plus server-computed location fields."""
+    from datetime import datetime as _dt
+    from app.models import PromotionAddon
+
     d = restaurant_out(r)
     open_now = geo_service.is_open_now(db, r)
+    now = _dt.now()
+    sponsored = (db.query(PromotionAddon)
+                 .filter_by(restaurant_id=r.id, is_active=True, sponsored_badge=True)
+                 .filter((PromotionAddon.ends_at.is_(None)) | (PromotionAddon.ends_at > now))
+                 .first() is not None)
     d.update({
         "distance_km": round(distance_km, 2),
         "eta_minutes": geo_service.eta_minutes(distance_km),
@@ -47,6 +55,7 @@ def _enrich(db: Session, r: Restaurant, distance_km: float) -> dict:
         "cover_url": r.image_url,
         "avg_pickup_minutes": r.avg_prep_time_minutes,
         "pickup_available_today": geo_service.pickup_available_today(db, r),
+        "sponsored": sponsored,
     })
     return d
 
@@ -54,14 +63,23 @@ def _enrich(db: Session, r: Restaurant, distance_km: float) -> dict:
 @router.get("/restaurants/nearby")
 def nearby(lat: float = Query(...), lng: float = Query(...),
            radius_km: float = Query(4.0, ge=0.5, le=50.0),
+           zone_id: str | None = None,
            db: Session = Depends(get_db)):
     """Restaurants within ``radius_km`` of (lat, lng), nearest first.
 
     Default radius is 4 km — the "near you" radius in the mobile app.
+    ``zone_id`` restricts results to restaurants mapped to that zone.
     """
     _validate_lat_lng(lat, lng, "location")
+    zone_restaurant_ids = None
+    if zone_id:
+        from app.models import RestaurantZone
+        zone_restaurant_ids = {rz.restaurant_id for rz in
+                               db.query(RestaurantZone).filter_by(zone_id=zone_id).all()}
     results = []
     for r in geo_service.discoverable_query(db).all():
+        if zone_restaurant_ids is not None and r.id not in zone_restaurant_ids:
+            continue
         dist = geo_service.haversine_km(lat, lng, r.latitude, r.longitude)
         if dist <= radius_km:
             results.append(_enrich(db, r, dist))

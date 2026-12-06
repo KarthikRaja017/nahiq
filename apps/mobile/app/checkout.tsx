@@ -1,15 +1,15 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import type { PickupSlot } from "@nahiq/api-client";
+import { useQuery } from "@tanstack/react-query";
+import type { ReadyTime, ScheduledWindow } from "@nahiq/api-client";
 import { api, errorMessage } from "../src/lib/api";
 import { useAuth } from "../src/store/auth";
 import { useCart } from "../src/store/cart";
-import { SlotPicker } from "../src/components/SlotPicker";
 import { C, PrimaryButton, styles } from "../src/components/ui";
 import { dateLabel, inr, todayISO } from "../src/lib/format";
 
@@ -18,6 +18,14 @@ const schema = z.object({
   phone: z.string().regex(/^\+?[0-9]{10,13}$/, "Enter a valid phone number"),
 });
 type Form = z.infer<typeof schema>;
+
+type PaymentMethod = "UPI" | "CARD" | "OTHER" | "CASH";
+const PAYMENT_OPTIONS: { key: PaymentMethod; title: string; note: string }[] = [
+  { key: "UPI", title: "UPI", note: "GPay, PhonePe, Paytm and other UPI apps." },
+  { key: "CARD", title: "Card", note: "Credit / debit card." },
+  { key: "OTHER", title: "Other online payment", note: "Net banking, wallets and other online methods." },
+  { key: "CASH", title: "Pay at Counter", note: "Pay when you collect your order." },
+];
 
 function generateIdempotencyKey(): string {
   const c = (globalThis as { crypto?: { randomUUID?: () => string; getRandomValues?: (a: Uint8Array) => Uint8Array } }).crypto;
@@ -41,6 +49,8 @@ function addDays(iso: string, n: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+type Phase = "form" | "processing" | "success" | "failed";
+
 export default function Checkout() {
   const router = useRouter();
   const params = useLocalSearchParams<{ coupon?: string }>();
@@ -52,17 +62,17 @@ export default function Checkout() {
   const subtotal = useCart((s) => s.subtotalPaise());
   const clearCart = useCart((s) => s.clearCart);
 
+  const [mode, setMode] = useState<"quick" | "scheduled">("quick");
   const [date, setDate] = useState(todayISO());
-  const [slot, setSlot] = useState<PickupSlot | null>(null);
-  const [payment, setPayment] = useState<"online" | "pay_at_restaurant">("online");
+  const [window, setWindow] = useState<ScheduledWindow | null>(null);
+  const [payment, setPayment] = useState<PaymentMethod>("UPI");
   const [error, setError] = useState<string | null>(null);
-  const [placing, setPlacing] = useState(false);
+  const [phase, setPhase] = useState<Phase>("form");
+  const [placedOrder, setPlacedOrder] = useState<{ id: string; total_paise: number; readyAt?: string | null } | null>(null);
   // One Idempotency-Key per checkout attempt; reused on retry so a double-tap
   // or a retry after a network blip cannot create a duplicate order.
   const idempotencyKey = useRef(generateIdempotencyKey());
 
-  // Any coupon code from the cart is re-validated server-side here so the
-  // estimate matches what the server will apply at order time.
   const coupon = params.coupon?.trim().toUpperCase() || null;
   const [discount, setDiscount] = useState(0);
   useEffect(() => {
@@ -74,18 +84,55 @@ export default function Checkout() {
     return () => { live = false; };
   }, [coupon, restaurantId, subtotal]);
 
+  // Smart Ready-Time: live estimate + workload for the cart's items.
+  const readyQuery = useQuery({
+    queryKey: ["ready-time", restaurantId, items.map((i) => `${i.menuItemId}:${i.quantity}`).join(",")],
+    queryFn: () =>
+      api.getReadyTime(
+        String(restaurantId),
+        items.map((i) => ({ menu_item_id: Number(i.menuItemId), quantity: i.quantity })),
+      ),
+    enabled: Boolean(restaurantId) && items.length > 0,
+    staleTime: 30_000,
+  });
+  const ready: ReadyTime | undefined = readyQuery.data;
+
+  const windowsQuery = useQuery({
+    queryKey: ["scheduled-availability", restaurantId, date],
+    queryFn: () => api.scheduledAvailability(String(restaurantId), date),
+    enabled: mode === "scheduled" && Boolean(restaurantId),
+  });
+  const windows = windowsQuery.data ?? [];
+
+  const restaurantQuery = useQuery({
+    queryKey: ["restaurant", restaurantId],
+    queryFn: () => api.getRestaurant(String(restaurantId)),
+    enabled: Boolean(restaurantId),
+  });
+  const restaurant = restaurantQuery.data;
+
+  const capacityQuery = useQuery({
+    queryKey: ["kitchen-capacity", restaurantId],
+    queryFn: () => api.getKitchenCapacity(String(restaurantId)),
+    enabled: Boolean(restaurantId),
+  });
+  const capacity = capacityQuery.data;
+
   const { control, handleSubmit, formState } = useForm<Form>({
     resolver: zodResolver(schema),
     defaultValues: { name: user?.full_name ?? "", phone: user?.phone ?? "" },
   });
+
+  const gst = Math.round((subtotal - discount) * 0.05);
+  const total = subtotal - discount + gst;
 
   const placeOrder = async (values: Form) => {
     if (!restaurantId || items.length === 0) {
       setError("Your cart is empty.");
       return;
     }
-    if (!slot) {
-      setError("Please choose a pickup slot first.");
+    if (mode === "scheduled" && !window) {
+      setError("Please choose a pickup time.");
       return;
     }
     if (!user) {
@@ -96,12 +143,19 @@ export default function Checkout() {
       return;
     }
     setError(null);
-    setPlacing(true);
+    setPhase("processing");
     try {
+      const scheduledAt =
+        mode === "scheduled" && window
+          ? new Date(`${window.date}T${window.start_time}:00`).toISOString()
+          : undefined;
       const order = await api.createOrder(
         {
           restaurant_id: Number(restaurantId),
-          pickup_slot_id: Number(slot.id),
+          pickup_mode: mode,
+          ...(mode === "scheduled"
+            ? { pickup_slot_id: Number(window!.slot_id), scheduled_pickup_at: scheduledAt }
+            : {}),
           payment_method: payment,
           customer_name: values.name,
           customer_phone: values.phone,
@@ -116,17 +170,37 @@ export default function Checkout() {
         },
         idempotencyKey.current,
       );
+      // Online payment: verify status server-side. In dev the simulated
+      // provider marks the order paid; with live keys the gateway checkout
+      // is opened instead (create-checkout returns 503 until configured).
+      if (payment !== "CASH") {
+        const checkout = await api.createPaymentCheckout(order.id);
+        if (checkout.provider === "simulated") {
+          await api.simulatePaid(order.id);
+        } else {
+          // Live gateway checkout payload — the app opens the provider's
+          // checkout here once a gateway SDK is wired in. Until then the
+          // order stays unpaid and the user can retry from Orders.
+          throw new Error(
+            `Live ${checkout.provider} checkout is not wired into the app yet — your order is placed but unpaid. Pay from the order screen once payment is enabled.`,
+          );
+        }
+      }
+      setPlacedOrder({
+        id: String(order.id),
+        total_paise: order.total_paise,
+        readyAt: mode === "scheduled" ? scheduledAt : ready?.ready_at,
+      });
       clearCart();
       await queryClient.invalidateQueries({ queryKey: ["orders"] });
-      router.replace({ pathname: "/orders/[id]", params: { id: String(order.id), fresh: "1" } });
+      setPhase("success");
     } catch (err) {
       setError(errorMessage(err));
-    } finally {
-      setPlacing(false);
+      setPhase("failed");
     }
   };
 
-  if (items.length === 0) {
+  if (items.length === 0 && phase !== "success") {
     return (
       <View style={[styles.screen, styles.centered]}>
         <Text style={{ fontSize: 17, fontWeight: "700", color: C.text }}>Your cart is empty</Text>
@@ -135,7 +209,72 @@ export default function Checkout() {
     );
   }
 
+  if (phase === "processing") {
+    return (
+      <View style={[styles.screen, styles.centered]}>
+        <Text style={{ fontSize: 18, fontWeight: "800", color: C.text }}>Placing your order…</Text>
+        <Text style={{ fontSize: 14, color: C.textSecondary, marginTop: 8, textAlign: "center", lineHeight: 20 }}>
+          Confirming with the restaurant and processing payment. Please don&apos;t close the app.
+        </Text>
+      </View>
+    );
+  }
+
+  if (phase === "failed") {
+    return (
+      <View style={[styles.screen, styles.centered]}>
+        <Text style={{ fontSize: 18, fontWeight: "800", color: C.text }}>Payment failed</Text>
+        <Text style={{ fontSize: 14, color: C.textSecondary, marginTop: 8, textAlign: "center", lineHeight: 20 }}>
+          {error ?? "Something went wrong while placing your order."}
+        </Text>
+        <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 8, textAlign: "center", lineHeight: 18 }}>
+          No duplicate order was created — retrying reuses the same order request.
+        </Text>
+        <PrimaryButton label="Try again" onPress={() => setPhase("form")} style={{ marginTop: 20, width: "100%" }} />
+        <PrimaryButton label="Back to cart" onPress={() => router.push("/cart")} variant="outline" style={{ marginTop: 12, width: "100%" }} />
+      </View>
+    );
+  }
+
+  if (phase === "success" && placedOrder) {
+    return (
+      <ScrollView style={styles.screen} contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
+        <View style={{ backgroundColor: C.lavender, borderRadius: 16, padding: 18 }}>
+          <Text style={{ fontSize: 20, fontWeight: "800", color: C.primaryPurple }}>Order confirmed!</Text>
+          <Text style={{ fontSize: 14, color: C.textSecondary, marginTop: 6, lineHeight: 20 }}>
+            {payment === "CASH"
+              ? "Pay at the counter when you collect your order."
+              : "Payment received. Show your pickup code at the restaurant."}
+          </Text>
+        </View>
+        <View style={[styles.card, { marginTop: 16 }]}>
+          {[
+            ["Order number", `#${placedOrder.id}`],
+            ["Restaurant", restaurantName ?? "—"],
+            ["Pickup", mode === "quick" ? "Quick Pickup" : "Scheduled pickup"],
+            ["Ready time", placedOrder.readyAt ? new Date(placedOrder.readyAt).toLocaleString("en-IN") : "Confirmed by the restaurant"],
+            ["Counter", capacity ? `Counter ${capacity.counter_count > 1 ? `1 of ${capacity.counter_count}` : "1"}` : "Main counter"],
+            ["Status", "Placed — waiting for the restaurant to accept"],
+            ["Total paid", inr(placedOrder.total_paise)],
+          ].map(([k, v]) => (
+            <View key={k} style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 5 }}>
+              <Text style={{ color: C.textSecondary, fontSize: 14 }}>{k}</Text>
+              <Text style={{ fontWeight: "700", color: C.text, fontSize: 14, textAlign: "right", flex: 1, marginLeft: 12 }}>{v}</Text>
+            </View>
+          ))}
+        </View>
+        <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 14, lineHeight: 19 }}>
+          Pickup instructions: collect from the counter shown above and show your pickup OTP or QR code.
+          You can cancel free of charge until the restaurant accepts your order.
+        </Text>
+        <PrimaryButton label="Track order" onPress={() => router.replace({ pathname: "/orders/[id]", params: { id: placedOrder.id, fresh: "1" } })} style={{ marginTop: 20 }} />
+        <PrimaryButton label="Back to Home" onPress={() => router.replace("/(tabs)")} variant="outline" style={{ marginTop: 12 }} />
+      </ScrollView>
+    );
+  }
+
   const dates = [0, 1, 2].map((n) => addDays(todayISO(), n));
+  const quickUnavailable = mode === "quick" && ready && !ready.quick_pickup_available;
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
@@ -164,51 +303,146 @@ export default function Checkout() {
       />
 
       <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Pickup from {restaurantName}</Text>
-      <Text style={[styles.fieldLabel, { marginTop: 14 }]}>Pickup date</Text>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        {dates.map((d) => (
+      {/* Pickup mode: Quick Pickup default; Schedule for Later reveals date/time. */}
+      <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
+        {(
+          [
+            { key: "quick", label: "Quick Pickup" },
+            { key: "scheduled", label: "Schedule for Later" },
+          ] as const
+        ).map((opt) => (
           <Pressable
-            key={d}
+            key={opt.key}
             onPress={() => {
-              setDate(d);
-              setSlot(null);
+              setMode(opt.key);
+              if (opt.key === "quick") setWindow(null);
             }}
-            style={{ flex: 1, paddingVertical: 10, borderRadius: 12, borderWidth: 1, borderColor: date === d ? C.primaryPurple : C.border, backgroundColor: date === d ? C.lavender : "#FFFFFF", alignItems: "center" }}
+            style={{
+              flex: 1,
+              paddingVertical: 12,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: mode === opt.key ? C.primaryPurple : C.border,
+              backgroundColor: mode === opt.key ? C.lavender : "#FFFFFF",
+              alignItems: "center",
+            }}
           >
-            <Text style={{ fontWeight: "700", fontSize: 13, color: date === d ? C.primaryPurple : C.text }}>{dateLabel(d)}</Text>
+            <Text style={{ fontWeight: "700", fontSize: 14, color: mode === opt.key ? C.primaryPurple : C.text }}>{opt.label}</Text>
           </Pressable>
         ))}
       </View>
-      <View style={{ height: 380, marginTop: 12, borderWidth: 1, borderColor: C.border, borderRadius: 16, overflow: "hidden" }}>
-        {restaurantId ? (
-          <SlotPicker restaurantId={restaurantId} date={date} selectedId={slot?.id ?? null} onSelect={setSlot} />
-        ) : null}
+
+      {mode === "quick" ? (
+        <View style={[styles.card, { marginTop: 12 }]}>
+          {readyQuery.isPending ? (
+            <Text style={{ color: C.textSecondary, fontSize: 14 }}>Checking the kitchen…</Text>
+          ) : ready ? (
+            <>
+              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                <Text style={{ color: C.textSecondary, fontSize: 14 }}>Ready in</Text>
+                <Text style={{ fontWeight: "800", color: C.text, fontSize: 15 }}>
+                  ~{ready.estimated_minutes} min ({ready.estimated_range_minutes[0]}–{ready.estimated_range_minutes[1]} min)
+                </Text>
+              </View>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 6 }}>
+                <Text style={{ color: C.textSecondary, fontSize: 14 }}>Kitchen load</Text>
+                <Text style={{ fontWeight: "600", color: ready.overloaded ? C.danger : C.text, fontSize: 14 }}>
+                  {ready.active_orders} active order{ready.active_orders === 1 ? "" : "s"}
+                  {ready.busy_mode ? " • busy" : ""}
+                </Text>
+              </View>
+              {ready.ordering_paused ? (
+                <Text style={{ color: C.danger, fontSize: 13, marginTop: 8, fontWeight: "700" }}>
+                  This restaurant has paused ordering right now.
+                </Text>
+              ) : null}
+              {quickUnavailable ? (
+                <Text style={{ color: C.danger, fontSize: 13, marginTop: 8, fontWeight: "600" }}>
+                  Quick Pickup can&apos;t be met right now — the kitchen is at capacity.
+                  {ready.suggested_scheduled_time
+                    ? ` Try a scheduled pickup from ${new Date(ready.suggested_scheduled_time).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}.`
+                    : " Try scheduling for later."}
+                </Text>
+              ) : null}
+            </>
+          ) : (
+            <Text style={{ color: C.textSecondary, fontSize: 14 }}>Ready-time estimate unavailable.</Text>
+          )}
+        </View>
+      ) : (
+        <View style={{ marginTop: 12 }}>
+          <Text style={[styles.fieldLabel]}>Pickup date</Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            {dates.map((d) => (
+              <Pressable
+                key={d}
+                onPress={() => {
+                  setDate(d);
+                  setWindow(null);
+                }}
+                style={{ flex: 1, paddingVertical: 10, borderRadius: 12, borderWidth: 1, borderColor: date === d ? C.primaryPurple : C.border, backgroundColor: date === d ? C.lavender : "#FFFFFF", alignItems: "center" }}
+              >
+                <Text style={{ fontWeight: "700", fontSize: 13, color: date === d ? C.primaryPurple : C.text }}>{dateLabel(d)}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={[styles.fieldLabel, { marginTop: 14 }]}>Pickup time (only available times shown)</Text>
+          {windowsQuery.isPending ? (
+            <Text style={{ color: C.textSecondary, fontSize: 14 }}>Loading available times…</Text>
+          ) : windows.filter((w) => w.is_available).length === 0 ? (
+            <Text style={{ color: C.textSecondary, fontSize: 14 }}>No pickup times left on this date — try another day.</Text>
+          ) : (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {windows.filter((w) => w.is_available).map((w) => (
+                <Pressable
+                  key={w.slot_id}
+                  onPress={() => setWindow(w)}
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: window?.slot_id === w.slot_id ? C.primaryPurple : C.border,
+                    backgroundColor: window?.slot_id === w.slot_id ? C.lavender : "#FFFFFF",
+                  }}
+                >
+                  <Text style={{ fontWeight: "700", fontSize: 13, color: window?.slot_id === w.slot_id ? C.primaryPurple : C.text }}>
+                    {w.start_time} – {w.end_time}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* Pickup info */}
+      <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Pickup info</Text>
+      <View style={[styles.card, { marginTop: 10 }]}>
+        <Text style={{ fontSize: 14, color: C.text, lineHeight: 20 }}>
+          {[restaurant?.address, restaurant?.area, restaurant?.city].filter(Boolean).join(", ") || "Restaurant address shown on the menu page."}
+        </Text>
+        <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 6 }}>
+          Counter: {capacity ? `Counter 1${capacity.counter_count > 1 ? ` of ${capacity.counter_count}` : ""}` : "Main counter"} · Show your pickup OTP or QR code at the counter.
+        </Text>
       </View>
 
-      <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Payment</Text>
-      {(
-        [
-          { key: "online", title: "Pay online", note: "Simulated provider for local dev — no real money moves." },
-          { key: "pay_at_restaurant", title: "Pay at restaurant", note: "Pay when you collect your order, if the restaurant supports it." },
-        ] as const
-      ).map((opt) => (
-        <Pressable
-          key={opt.key}
-          onPress={() => setPayment(opt.key)}
-          style={[styles.card, { marginTop: 10, borderColor: payment === opt.key ? C.primaryPurple : C.border, backgroundColor: payment === opt.key ? C.lavender : "#FFFFFF" }]}
-        >
-          <Text style={{ fontSize: 15, fontWeight: "700", color: C.text }}>{opt.title}</Text>
-          <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 4 }}>{opt.note}</Text>
-        </Pressable>
-      ))}
-
+      {/* Order summary with thumbnails */}
       <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Order summary</Text>
       <View style={[styles.card, { marginTop: 10 }]}>
         {items.map((i) => (
-          <View key={i.key} style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 4 }}>
-            <Text style={{ color: C.text, flex: 1 }}>
-              {i.quantity} × {i.name}
-            </Text>
+          <View key={i.key} style={{ flexDirection: "row", gap: 10, paddingVertical: 6, alignItems: "center" }}>
+            {i.imageUrl ? (
+              <Image source={{ uri: i.imageUrl }} style={{ width: 44, height: 44, borderRadius: 8 }} resizeMode="cover" />
+            ) : null}
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: C.text, fontWeight: "600", fontSize: 14 }}>
+                {i.quantity} × {i.name}
+              </Text>
+              {i.customisationLabel ? (
+                <Text style={{ color: C.textSecondary, fontSize: 12, marginTop: 2 }}>{i.customisationLabel}</Text>
+              ) : null}
+            </View>
             <Text style={{ fontWeight: "600", color: C.text }}>{inr(i.unitPricePaise * i.quantity)}</Text>
           </View>
         ))}
@@ -224,14 +458,31 @@ export default function Checkout() {
           </View>
         ) : null}
         <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 }}>
-          <Text style={{ color: C.textSecondary }}>Taxes (GST)</Text>
-          <Text style={{ color: C.text }}>Calculated by server</Text>
+          <Text style={{ color: C.textSecondary }}>Taxes (GST 5%)</Text>
+          <Text style={{ color: C.text }}>{inr(gst)}</Text>
         </View>
         <View style={{ flexDirection: "row", justifyContent: "space-between", paddingTop: 8 }}>
-          <Text style={{ fontWeight: "800", color: C.text, fontSize: 16 }}>Estimated total</Text>
-          <Text style={{ fontWeight: "800", color: C.text, fontSize: 16 }}>{inr(subtotal - discount)}</Text>
+          <Text style={{ fontWeight: "800", color: C.text, fontSize: 16 }}>Total to pay</Text>
+          <Text style={{ fontWeight: "800", color: C.text, fontSize: 16 }}>{inr(total)}</Text>
         </View>
       </View>
+
+      <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Payment</Text>
+      {PAYMENT_OPTIONS.map((opt) => (
+        <Pressable
+          key={opt.key}
+          onPress={() => setPayment(opt.key)}
+          style={[styles.card, { marginTop: 10, borderColor: payment === opt.key ? C.primaryPurple : C.border, backgroundColor: payment === opt.key ? C.lavender : "#FFFFFF" }]}
+        >
+          <Text style={{ fontSize: 15, fontWeight: "700", color: C.text }}>{opt.title}</Text>
+          <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 4 }}>{opt.note}</Text>
+        </Pressable>
+      ))}
+      {payment !== "CASH" ? (
+        <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 8 }}>
+          Demo mode: online payments use the simulated provider (no real money moves) until Razorpay/Cashfree keys are configured.
+        </Text>
+      ) : null}
 
       <View style={{ backgroundColor: C.lavender, borderRadius: 12, padding: 12, marginTop: 16 }}>
         <Text style={{ fontSize: 13, fontWeight: "700", color: C.text }}>Cancellation policy</Text>
@@ -243,14 +494,14 @@ export default function Checkout() {
 
       {error ? <Text style={[styles.fieldError, { fontSize: 13, marginTop: 14 }]}>{error}</Text> : null}
       <PrimaryButton
-        label={placing ? "Placing order…" : `Place order · ${inr(subtotal - discount)}`}
+        label={`Place order · ${inr(total)}`}
         onPress={() => void handleSubmit(placeOrder)()}
-        loading={placing || formState.isSubmitting}
-        disabled={placing}
+        loading={formState.isSubmitting}
+        disabled={quickUnavailable === true || (mode === "scheduled" && !window)}
         style={{ marginTop: 20 }}
       />
       <Text style={{ fontSize: 12, color: C.textSecondary, textAlign: "center", marginTop: 10 }}>
-        Final total including GST is confirmed by the server after you place the order.
+        The final total is confirmed by the server after you place the order.
       </Text>
     </ScrollView>
   );

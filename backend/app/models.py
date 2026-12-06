@@ -370,6 +370,9 @@ class Order(Base, TimestampMixin):
     rejection_reason = Column(Text)
     cancellation_reason = Column(Text)
     pickup_time = Column(DateTime)
+    # Phase 1 — Quick Pickup (default, no slot) vs scheduled pickup.
+    pickup_mode = Column(String(20), default="quick", nullable=False)
+    scheduled_pickup_at = Column(DateTime)
     deleted_at = Column(DateTime)
     __table_args__ = (UniqueConstraint("user_id", "idempotency_key", name="uq_orders_user_idempotency"),
                       Index("ix_orders_restaurant_status", "restaurant_id", "status"))
@@ -626,6 +629,9 @@ class Coupon(Base, TimestampMixin):
     valid_from = Column(DateTime)
     valid_until = Column(DateTime)
     is_active = Column(Boolean, default=True, nullable=False)
+    # Phase 1 — who funds the offer: the restaurant, or NahiQ.
+    funding_source = Column(String(20), default="restaurant_funded", nullable=False)
+    image_url = Column(String(500))
     created_by = Column(Integer, ForeignKey("users.id"))
     __table_args__ = (UniqueConstraint("code", "restaurant_id", name="uq_coupons_code_restaurant"),)
 
@@ -674,3 +680,181 @@ class PlatformSetting(Base, TimestampMixin):
     key = Column(String(100), unique=True, nullable=False)
     value = Column(Text)
     description = Column(Text)
+
+
+# ---------- Phase 1 (db/migrations/010_customisation.sql,
+# 011_zones_capacity.sql, 012_offers_images.sql) ----------
+# New tables use String UUID ids (per the Phase 1 spec); the legacy
+# ItemCustomisationGroup table above is kept for compatibility.
+
+def _uuid():
+    import uuid as _uuid_mod
+    return str(_uuid_mod.uuid4())
+
+
+class CustomizationGroup(Base, TimestampMixin):
+    __tablename__ = "customization_groups"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    description = Column(Text)
+    selection_type = Column(String(20), default="single", nullable=False)  # single|multi|text
+    required = Column(Boolean, default=False, nullable=False)
+    min_selections = Column(Integer, default=0, nullable=False)
+    max_selections = Column(Integer)
+    display_order = Column(Integer, default=0, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+
+class CustomizationOption(Base, TimestampMixin):
+    __tablename__ = "customization_options"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    group_id = Column(String(36), ForeignKey("customization_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    extra_price_paise = Column(Integer, default=0, nullable=False)
+    is_available = Column(Boolean, default=True, nullable=False)
+    is_default = Column(Boolean, default=False, nullable=False)
+    display_order = Column(Integer, default=0, nullable=False)
+    image_url = Column(String(500))
+
+
+class CustomizationCondition(Base, TimestampMixin):
+    __tablename__ = "customization_conditions"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    group_id = Column(String(36), ForeignKey("customization_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    depends_on_option_id = Column(String(36), ForeignKey("customization_options.id", ondelete="CASCADE"))
+    depends_on_group_id = Column(String(36), ForeignKey("customization_groups.id", ondelete="CASCADE"))
+    operator = Column(String(20), default="selected", nullable=False)  # selected|not_selected
+
+
+class ProductCustomizationGroup(Base, TimestampMixin):
+    __tablename__ = "product_customization_groups"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    menu_item_id = Column(Integer, ForeignKey("menu_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_id = Column(String(36), ForeignKey("customization_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    display_order = Column(Integer, default=0, nullable=False)
+    overrides = Column(Text)  # JSON string
+    __table_args__ = (UniqueConstraint("menu_item_id", "group_id", name="uq_product_custom_group"),)
+
+
+class CustomizationTemplate(Base, TimestampMixin):
+    __tablename__ = "customization_templates"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    is_shared = Column(Boolean, default=False, nullable=False)
+
+
+class TemplateGroup(Base, TimestampMixin):
+    __tablename__ = "template_groups"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    template_id = Column(String(36), ForeignKey("customization_templates.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_id = Column(String(36), ForeignKey("customization_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    display_order = Column(Integer, default=0, nullable=False)
+    __table_args__ = (UniqueConstraint("template_id", "group_id", name="uq_template_group"),)
+
+
+class TemplateOption(Base, TimestampMixin):
+    __tablename__ = "template_options"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    template_id = Column(String(36), ForeignKey("customization_templates.id", ondelete="CASCADE"), nullable=False, index=True)
+    option_id = Column(String(36), ForeignKey("customization_options.id", ondelete="CASCADE"), nullable=False, index=True)
+    display_order = Column(Integer, default=0, nullable=False)
+    __table_args__ = (UniqueConstraint("template_id", "option_id", name="uq_template_option"),)
+
+
+class OrderItemCustomization(Base, TimestampMixin):
+    """Snapshot of one selection on a historical order line — names and
+    prices frozen at order time so menu edits never rewrite history."""
+    __tablename__ = "order_item_customizations"
+    id = Column(Integer, primary_key=True)
+    order_item_id = Column(Integer, ForeignKey("order_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_name = Column(String(255), nullable=False)
+    option_name = Column(String(255))
+    extra_price_paise = Column(Integer, default=0, nullable=False)
+    quantity = Column(Integer, default=1, nullable=False)
+
+
+class Zone(Base, TimestampMixin):
+    __tablename__ = "zones"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    name = Column(String(255), nullable=False)
+    slug = Column(String(255), unique=True, nullable=False, index=True)
+    type = Column(String(20), default="other", nullable=False)  # college|it_park|corporate|food_court|other
+    city = Column(String(100))
+    area = Column(String(100))
+    latitude = Column(Float)
+    longitude = Column(Float)
+    pickup_points = Column(Text)  # JSON string
+    operating_rules = Column(Text)  # JSON string
+    is_active = Column(Boolean, default=True, nullable=False)
+
+
+class RestaurantZone(Base, TimestampMixin):
+    __tablename__ = "restaurant_zones"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    zone_id = Column(String(36), ForeignKey("zones.id", ondelete="CASCADE"), nullable=False, index=True)
+    __table_args__ = (UniqueConstraint("restaurant_id", "zone_id", name="uq_restaurant_zone"),)
+
+
+class KitchenCapacity(Base, TimestampMixin):
+    __tablename__ = "kitchen_capacity"
+    id = Column(Integer, primary_key=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
+    max_concurrent_orders = Column(Integer, default=10, nullable=False)
+    max_orders_per_15min = Column(Integer, default=5, nullable=False)
+    staff_count = Column(Integer, default=2, nullable=False)
+    counter_count = Column(Integer, default=1, nullable=False)
+    busy_mode = Column(Boolean, default=False, nullable=False)
+    ordering_paused = Column(Boolean, default=False, nullable=False)
+
+
+class PrepTimeRule(Base, TimestampMixin):
+    __tablename__ = "prep_time_rules"
+    id = Column(Integer, primary_key=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    menu_item_id = Column(Integer, ForeignKey("menu_items.id", ondelete="CASCADE"))
+    category = Column(String(255))
+    base_prep_minutes = Column(Integer, nullable=False)
+
+
+class ScheduledPickupReservation(Base, TimestampMixin):
+    __tablename__ = "scheduled_pickup_reservations"
+    id = Column(Integer, primary_key=True)
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    slot_start = Column(DateTime, nullable=False)
+    capacity_reserved = Column(Integer, default=1, nullable=False)
+    status = Column(String(20), default="reserved", nullable=False)  # reserved|released|fulfilled
+
+
+class PickupPass(Base, TimestampMixin):
+    """Hashed single-use Quick Pickup Pass. Only SHA-256 hashes are
+    stored; the raw QR token / OTP is shown once (to the customer) and
+    never stored. A pass is used at most once — a second verification
+    attempt is rejected because the order is no longer READY and the
+    pass is already used."""
+    __tablename__ = "pickup_passes"
+    id = Column(Integer, primary_key=True)
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True)
+    qr_token_hash = Column(String(64))
+    otp_hash = Column(String(64))
+    method = Column(String(20), default="otp", nullable=False)  # otp|qr
+    used_at = Column(DateTime)
+    verified_by = Column(Integer, ForeignKey("users.id"))
+
+
+class ImageAsset(Base, TimestampMixin):
+    __tablename__ = "image_assets"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    owner_type = Column(String(50), nullable=False)  # restaurant|menu_item|coupon|zone|platform
+    owner_id = Column(String(36), nullable=False, index=True)
+    kind = Column(String(20), nullable=False)  # logo|cover|gallery|product|variant|addon|banner|offer|ad|cuisine|zone
+    storage_path = Column(String(500), nullable=False)
+    url = Column(String(500))
+    width = Column(Integer)
+    height = Column(Integer)
+    alt_text = Column(String(255))
+    sort_order = Column(Integer, default=0, nullable=False)
+    is_public = Column(Boolean, default=True, nullable=False)

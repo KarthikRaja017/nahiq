@@ -1,7 +1,7 @@
 import React from "react";
 import { Alert, Image, Pressable, ScrollView, Text, View } from "react-native";
 import { useRouter } from "expo-router";
-import { Bell, ChevronRight, Heart, HelpCircle, LogOut, MapPin, Shield, Trash2 } from "lucide-react-native";
+import { Bell, ChevronRight, Clock, CreditCard, Heart, HelpCircle, LogOut, MapPin, RotateCcw, Settings, Shield, Star, Trash2, User } from "lucide-react-native";
 import { useAuth } from "../../src/store/auth";
 import { C, PrimaryButton, styles } from "../../src/components/ui";
 
@@ -64,9 +64,18 @@ export default function Profile() {
       </View>
 
       <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Your stuff</Text>
+      <Row label="My Orders" icon={<Clock size={20} color={C.primaryPurple} />} onPress={() => router.push("/(tabs)/orders")} />
       <Row label="Favourites" icon={<Heart size={20} color={C.primaryPurple} />} onPress={() => router.push("/favourites")} />
+      <Row label="Reorder" icon={<RotateCcw size={20} color={C.primaryPurple} />} onPress={() => router.push("/(tabs)/orders")} />
+      <Row label="Ratings & Reviews" icon={<Star size={20} color={C.primaryPurple} />} onPress={() => router.push("/(tabs)/orders")} />
+      <Row label="Notifications" icon={<Bell size={20} color={C.primaryPurple} />} onPress={() => router.push("/notifications")} />
+      <Row label="Payment History" icon={<CreditCard size={20} color={C.primaryPurple} />} onPress={() => router.push("/(tabs)/orders")} />
+
+      <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Profile & settings</Text>
+      <Row label="My Profile" icon={<User size={20} color={C.primaryPurple} />} onPress={() => router.push("/saved-locations")} />
       <Row label="Saved locations" icon={<MapPin size={20} color={C.primaryPurple} />} onPress={() => router.push("/saved-locations")} />
       <Row label="Notification preferences" icon={<Bell size={20} color={C.primaryPurple} />} onPress={() => router.push("/notifications")} />
+      <Row label="Account Settings" icon={<Settings size={20} color={C.primaryPurple} />} onPress={() => router.push("/notifications")} />
 
       <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Support & legal</Text>
       <Row label="Help & support" icon={<HelpCircle size={20} color={C.primaryPurple} />} onPress={() => router.push("/help")} />

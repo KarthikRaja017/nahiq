@@ -114,9 +114,13 @@ export interface RestaurantCreateInput {
 export interface Restaurant {
   id: string; name: string; slug: string; description?: string | null;
   city: string; area?: string | null; address?: string | null;
-  cuisines: string[]; rating?: number | null; is_open: boolean;
+  cuisines: string[]; rating?: number | null; rating_count?: number | null; is_open: boolean;
   accepts_orders: boolean; avg_pickup_minutes?: number | null;
   logo_url?: string | null; cover_url?: string | null;
+  /** Phase 1 — active sponsored listing (labelled "Sponsored" in the app). */
+  sponsored?: boolean;
+  /** Pure-veg restaurant (server serialises it; drives the veg filter). */
+  is_veg?: boolean;
 }
 export interface MenuItem {
   id: string; category_id?: string | null; name: string; description?: string | null;
@@ -166,12 +170,15 @@ export interface OrderItem {
   unit_price_paise: number;
   line_total_paise?: number;
   customisations?: Record<string, unknown> | null;
+  customisation_snapshots?: { group_name: string; option_name?: string | null; extra_price_paise: number; quantity: number }[];
 }
 export interface Order {
   id: string; order_number?: string; restaurant_id: string; outlet_id?: string | null;
+  user_id?: number;
   status: OrderStatus; payment_status: PaymentStatus; payment_method?: string | null;
   subtotal_paise?: number; discount_paise?: number; coupon_code?: string | null;
   gst_paise?: number; total_paise: number; pickup_slot_id?: string | null; pickup_otp?: string | null;
+  pickup_mode?: "quick" | "scheduled"; scheduled_pickup_at?: string | null;
   items?: OrderItem[];
   created_at: string;
 }
@@ -221,6 +228,7 @@ export interface Coupon {
   id: number; code: string; restaurant_id?: number | null; discount_type: "percent" | "flat";
   discount_value: number; min_order_paise: number; max_uses?: number | null; used_count: number;
   valid_from?: string | null; valid_until?: string | null; is_active: boolean;
+  funding_source?: "restaurant_funded" | "nahiq_funded" | null; image_url?: string | null;
 }
 export interface CouponValidation {
   valid: boolean; code: string; restaurant_id?: number | null;
@@ -252,6 +260,61 @@ export interface Invoice {
   platform_fee_paise: number; total_paise: number; payment_reference?: string | null;
   issued_at?: string | null; financial_year?: string | null;
   line_items: { description: string; quantity: number; unit_price_paise: number; amount_paise: number }[];
+}
+/** Phase 1 — customisation engine. */
+export interface CustomizationOption {
+  id: string; name: string; extra_price_paise: number; is_available: boolean;
+  is_default: boolean; image_url?: string | null;
+}
+export interface CustomizationCondition {
+  depends_on_option_id?: string | null; depends_on_group_id?: string | null;
+  operator: "selected" | "not_selected";
+}
+export interface CustomizationGroup {
+  id: string; restaurant_id?: number; name: string; description?: string | null;
+  selection_type: "single" | "multi" | "text"; required: boolean;
+  min_selections: number; max_selections?: number | null; display_order: number;
+  is_active: boolean; options: CustomizationOption[]; conditions: CustomizationCondition[];
+}
+export interface CustomizationTemplate {
+  id: string; restaurant_id: number; name: string; is_shared: boolean; group_ids: string[];
+}
+/** Phase 1 — zones, kitchen capacity, ready time, pickup pass, images. */
+export interface Zone {
+  id: string; name: string; slug: string; type: "college" | "it_park" | "corporate" | "food_court" | "other";
+  city?: string | null; area?: string | null; latitude?: number | null; longitude?: number | null;
+  pickup_points?: unknown; operating_rules?: unknown; is_active: boolean;
+}
+export interface KitchenCapacity {
+  restaurant_id: number; max_concurrent_orders: number; max_orders_per_15min: number;
+  staff_count: number; counter_count: number; busy_mode: boolean; ordering_paused: boolean;
+}
+export interface ReadyTime {
+  restaurant_id: number; estimated_minutes: number; estimated_range_minutes: [number, number];
+  ready_at: string; quick_pickup_available: boolean; ordering_paused: boolean;
+  busy_mode: boolean; active_orders: number; max_concurrent_orders: number;
+  overloaded: boolean; suggested_scheduled_time?: string | null;
+}
+export interface ScheduledWindow {
+  slot_id: number; date: string; start_time: string; end_time: string;
+  remaining: number; is_available: boolean;
+}
+export interface PickupPass {
+  order_id: number; qr_token: string; otp: string; expires_at?: string | null;
+}
+export interface OrderStatusHistoryEntry {
+  id: number; from_status?: string | null; to_status: string; changed_by?: number | null;
+  reason?: string | null; created_at?: string | null;
+}
+export interface PromotionAddon {
+  id: number; restaurant_id: number; addon_type: "featured" | "zone" | "sponsored";
+  duration_days: number; price_paise: number; starts_at?: string | null; ends_at?: string | null;
+  is_active: boolean; sponsored_badge: boolean;
+}
+export interface ImageAsset {
+  id: string; owner_type: string; owner_id: string; kind: string;
+  storage_path: string; url?: string | null; width?: number | null; height?: number | null;
+  alt_text?: string | null; sort_order: number; is_public: boolean;
 }
 
 export class ApiError extends Error {
@@ -316,8 +379,11 @@ export function createClient(opts: ClientOptions = {}) {
       return req<Restaurant[]>(`/restaurants${q ? `?${q}` : ""}`);
     },
     /** Restaurants near a point, nearest first (default radius 4 km). */
-    nearbyRestaurants: (lat: number, lng: number, radiusKm = 4) =>
-      req<NearbyResponse>(`/restaurants/nearby?lat=${lat}&lng=${lng}&radius_km=${radiusKm}`),
+    nearbyRestaurants: (lat: number, lng: number, radiusKm = 4, zoneId?: string) => {
+      const q = new URLSearchParams({ lat: String(lat), lng: String(lng), radius_km: String(radiusKm) });
+      if (zoneId) q.set("zone_id", zoneId);
+      return req<NearbyResponse>(`/restaurants/nearby?${q.toString()}`);
+    },
     /** Restaurants along the route origin → destination. */
     restaurantsAlongRoute: (originLat: number, originLng: number,
                             destLat: number, destLng: number, corridorKm = 1) =>
@@ -339,6 +405,88 @@ export function createClient(opts: ClientOptions = {}) {
       req<Order>(`/orders/${id}/status`, { method: "PATCH", body: JSON.stringify({ status, reason }) }),
     verifyPickup: (id: string, otp: string) =>
       req<Order>(`/orders/${id}/pickup-verify`, { method: "POST", body: JSON.stringify({ otp }) }),
+    /** Issue the single-use Quick Pickup Pass (QR token + OTP) for a READY order. */
+    issuePickupPass: (id: string) =>
+      req<PickupPass>(`/orders/${id}/pickup-pass`, { method: "POST" }),
+    verifyPickupQr: (id: string, qr_token: string) =>
+      req<Order>(`/orders/${id}/pickup-verify-qr`, { method: "POST", body: JSON.stringify({ qr_token }) }),
+    orderHistory: (id: string) => req<OrderStatusHistoryEntry[]>(`/orders/${id}/history`),
+    /** Smart Ready-Time estimate (Phase 1). */
+    getReadyTime: (restaurantId: string | number, items?: { menu_item_id: number; quantity: number }[], scheduledAt?: string) => {
+      const q = new URLSearchParams();
+      if (items) q.set("items", JSON.stringify(items));
+      if (scheduledAt) q.set("scheduled_at", scheduledAt);
+      const qs = q.toString();
+      return req<ReadyTime>(`/restaurants/${restaurantId}/ready-time${qs ? `?${qs}` : ""}`);
+    },
+    scheduledAvailability: (restaurantId: string | number, date: string) =>
+      req<ScheduledWindow[]>(`/pickup/scheduled-availability?restaurant_id=${restaurantId}&date=${date}`),
+    // ---- Phase 1: customisations ----
+    getProductCustomisations: (menuItemId: number | string) =>
+      req<CustomizationGroup[]>(`/menu-items/${menuItemId}/customisations`),
+    listCustomizationGroups: (restaurantId: number | string) =>
+      req<CustomizationGroup[]>(`/restaurants/${restaurantId}/customization-groups`),
+    createCustomizationGroup: (restaurantId: number | string, payload: Record<string, unknown>) =>
+      req<CustomizationGroup>(`/restaurants/${restaurantId}/customization-groups`, { method: "POST", body: JSON.stringify(payload) }),
+    updateCustomizationGroup: (groupId: string, payload: Record<string, unknown>) =>
+      req<CustomizationGroup>(`/customization-groups/${groupId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+    deleteCustomizationGroup: (groupId: string) =>
+      req<{ deleted: boolean }>(`/customization-groups/${groupId}`, { method: "DELETE" }),
+    addCustomizationOption: (groupId: string, payload: Record<string, unknown>) =>
+      req<CustomizationOption>(`/customization-groups/${groupId}/options`, { method: "POST", body: JSON.stringify(payload) }),
+    updateCustomizationOption: (optionId: string, payload: Record<string, unknown>) =>
+      req<CustomizationOption>(`/customization-options/${optionId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+    deleteCustomizationOption: (optionId: string) =>
+      req<{ deleted: boolean }>(`/customization-options/${optionId}`, { method: "DELETE" }),
+    attachCustomizationGroup: (menuItemId: number | string, groupId: string, displayOrder = 0) =>
+      req<{ attached: boolean }>(`/menu-items/${menuItemId}/customization-groups`, { method: "POST", body: JSON.stringify({ group_id: groupId, display_order: displayOrder }) }),
+    detachCustomizationGroup: (menuItemId: number | string, groupId: string) =>
+      req<{ detached: boolean }>(`/menu-items/${menuItemId}/customization-groups/${groupId}`, { method: "DELETE" }),
+    listCustomizationTemplates: (restaurantId: number | string) =>
+      req<CustomizationTemplate[]>(`/restaurants/${restaurantId}/customization-templates`),
+    createCustomizationTemplate: (restaurantId: number | string, payload: { name: string; is_shared?: boolean; group_ids?: string[] }) =>
+      req<CustomizationTemplate>(`/restaurants/${restaurantId}/customization-templates`, { method: "POST", body: JSON.stringify(payload) }),
+    attachCustomizationTemplate: (restaurantId: number | string, templateId: string, menuItemIds: number[]) =>
+      req<{ attached: { menu_item_id: number; group_id: string }[] }>(
+        `/restaurants/${restaurantId}/customization-templates/attach`,
+        { method: "POST", body: JSON.stringify({ template_id: templateId, menu_item_ids: menuItemIds }) }),
+    // ---- Phase 1: zones / kitchen capacity ----
+    listZones: (params: Record<string, string> = {}) => {
+      const q = new URLSearchParams(params).toString();
+      return req<Zone[]>(`/zones${q ? `?${q}` : ""}`);
+    },
+    getZone: (id: string) => req<Zone & { restaurants: number[] }>(`/zones/${id}`),
+    createZone: (payload: Record<string, unknown>) =>
+      req<Zone>("/zones", { method: "POST", body: JSON.stringify(payload) }),
+    updateZone: (id: string, payload: Record<string, unknown>) =>
+      req<Zone>(`/zones/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+    mapRestaurantToZone: (zoneId: string, restaurantId: number | string) =>
+      req<{ mapped: boolean }>(`/zones/${zoneId}/restaurants/${restaurantId}`, { method: "POST" }),
+    restaurantsInZone: (zoneId: string) => req<ScopedRestaurant[]>(`/zones/${zoneId}/restaurants`),
+    getKitchenCapacity: (restaurantId: number | string) =>
+      req<KitchenCapacity>(`/restaurants/${restaurantId}/kitchen-capacity`),
+    updateKitchenCapacity: (restaurantId: number | string, payload: Partial<KitchenCapacity>) =>
+      req<KitchenCapacity>(`/restaurants/${restaurantId}/kitchen-capacity`, { method: "PUT", body: JSON.stringify(payload) }),
+    listPrepTimeRules: (restaurantId: number | string) =>
+      req<{ id: number; restaurant_id: number; menu_item_id?: number | null; category?: string | null; base_prep_minutes: number }[]>(`/restaurants/${restaurantId}/prep-time-rules`),
+    createPrepTimeRule: (restaurantId: number | string, payload: { menu_item_id?: number; category?: string; base_prep_minutes: number }) =>
+      req<{ id: number }>(`/restaurants/${restaurantId}/prep-time-rules`, { method: "POST", body: JSON.stringify(payload) }),
+    // ---- Phase 1: image metadata ----
+    listImages: (ownerType: string, ownerId: string, kind?: string) => {
+      const q = new URLSearchParams({ owner_type: ownerType, owner_id: ownerId, ...(kind ? { kind } : {}) }).toString();
+      return req<ImageAsset[]>(`/images?${q}`);
+    },
+    createImage: (payload: Record<string, unknown>) =>
+      req<ImageAsset>("/images", { method: "POST", body: JSON.stringify(payload) }),
+    deleteImage: (id: string) => req<{ deleted: boolean }>(`/images/${id}`, { method: "DELETE" }),
+    listBanners: () => req<ImageAsset[]>("/images/banners"),
+    createBanner: (payload: Record<string, unknown>) =>
+      req<ImageAsset>("/images/banners", { method: "POST", body: JSON.stringify(payload) }),
+    // ---- Phase 1: promotions (restaurant scope) ----
+    listPromotions: (restaurantId: number | string) =>
+      req<PromotionAddon[]>(`/restaurants/${restaurantId}/promotions`),
+    requestPromotion: (restaurantId: number | string, payload: { addon_type: string; duration_days?: number; price_paise?: number; sponsored_badge?: boolean }) =>
+      req<PromotionAddon>(`/restaurants/${restaurantId}/promotions`, { method: "POST", body: JSON.stringify(payload) }),
     listPlans: () => req<SubscriptionPlan[]>("/subscriptions/plans"),
     foundingStatus: () => req<FoundingStatus>("/subscriptions/founding-status"),
     subscribe: (payload: { restaurant_id: number; plan_code: string; billing_cycle?: string }) =>
@@ -398,7 +546,7 @@ export function createClient(opts: ClientOptions = {}) {
     renewFssai: (id: string | number, payload: { fssai_valid_until: string; fssai_document_url?: string; fssai_license_number?: string }) =>
       req<ScopedRestaurant>(`/restaurants/${id}/fssai`, { method: "PATCH", body: JSON.stringify(payload) }),
     /** Signed upload: {signed_url, path, public_url} or 503 when unconfigured. */
-    signUpload: (payload: { restaurant_id: number; kind: "menu" | "logo" | "cover" | "fssai"; filename: string; content_type: string; size_bytes: number }) =>
+    signUpload: (payload: { restaurant_id: number; kind: "menu" | "logo" | "cover" | "fssai" | "gallery" | "product" | "variant" | "addon" | "banner" | "offer" | "cuisine" | "zone"; filename: string; content_type: string; size_bytes: number }) =>
       req<{ signed_url: string; path: string; public_url: string; bucket: string }>("/uploads/sign", { method: "POST", body: JSON.stringify(payload) }),
     adminOverview: () => req<AdminOverview>("/admin/overview"),
     adminAuditLogs: () => req<Record<string, unknown>[]>("/admin/audit-logs"),
@@ -431,7 +579,7 @@ export function createClient(opts: ClientOptions = {}) {
       req<CouponValidation>("/coupons/validate", { method: "POST", body: JSON.stringify(payload) }),
     listCoupons: (restaurantId?: number | string) =>
       req<Coupon[]>(`/coupons${restaurantId ? `?restaurant_id=${restaurantId}` : ""}`),
-    createCoupon: (payload: { code: string; restaurant_id?: number; discount_type: "percent" | "flat"; discount_value: number; min_order_paise?: number; max_uses?: number; valid_from?: string; valid_until?: string }) =>
+    createCoupon: (payload: { code: string; restaurant_id?: number; discount_type: "percent" | "flat"; discount_value: number; min_order_paise?: number; max_uses?: number; valid_from?: string; valid_until?: string; funding_source?: "restaurant_funded" | "nahiq_funded"; image_url?: string }) =>
       req<Coupon>("/coupons", { method: "POST", body: JSON.stringify(payload) }),
     getMyCart: () => req<CartResponse>("/carts/me"),
     syncMyCart: (payload: { restaurant_id: number | string; items?: { menu_item_id: number | string; quantity: number; customisations?: unknown; variant_id?: number; addon_ids?: number[] }[] }) =>
@@ -458,6 +606,15 @@ export function createClient(opts: ClientOptions = {}) {
       req<{ message: string }>("/auth/password-reset/confirm", { method: "POST", body: JSON.stringify({ token, new_password }) }),
     reportReview: (id: number | string, reason?: string) =>
       req<ReviewOut>(`/reviews/${id}/report`, { method: "POST", body: JSON.stringify({ reason }) }),
+    createReview: (payload: { order_id: number; rating: number; comment?: string }) =>
+      req<ReviewOut>("/reviews", { method: "POST", body: JSON.stringify(payload) }),
+    listRestaurantReviews: (restaurantId: number | string) =>
+      req<ReviewOut[]>(`/restaurants/${restaurantId}/reviews`),
+    createPaymentCheckout: (orderId: number | string) =>
+      req<{ provider: string; order_id: number; amount_paise: number; currency: string; checkout?: string; razorpay_order_id?: string; payment_session_id?: string }>(
+        "/payments/create-checkout", { method: "POST", body: JSON.stringify({ order_id: Number(orderId) }) }),
+    simulatePaid: (orderId: number | string) =>
+      req<{ payment_status: string; order_id: number }>(`/payments/${orderId}/simulate-paid`, { method: "POST" }),
     joinWaitlist: (email: string, source = "homepage") =>
       req<{ ok: boolean; message: string }>("/waitlist", { method: "POST", body: JSON.stringify({ email, source }) }),
   };

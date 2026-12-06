@@ -16,9 +16,9 @@ from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
 from app.core.rate_limit import limiter
 from app.routers import (admin, analytics, auth, carts, coupons, customers,
-                         discovery, notifications, orders, payments, pickup,
-                         restaurants, reviews, seed, subscriptions, uploads,
-                         waitlist)
+                         customisations, discovery, images, notifications,
+                         orders, payments, pickup, restaurants, reviews,
+                         seed, subscriptions, uploads, waitlist, zones)
 from app.services.seed_service import ensure_plans
 
 WEAK_SECRETS = {"", "dev-secret-change-me", "dev-only-secret-change-in-production",
@@ -89,6 +89,10 @@ app.include_router(reviews.router, prefix="/api/v1")
 app.include_router(notifications.router, prefix="/api/v1")
 app.include_router(seed.router, prefix="/api/v1")
 app.include_router(uploads.router, prefix="/api/v1")
+# Phase 1: customisations, zones/capacity, image metadata.
+app.include_router(customisations.router, prefix="/api/v1")
+app.include_router(zones.router, prefix="/api/v1")
+app.include_router(images.router, prefix="/api/v1")
 
 
 @app.get("/health")
