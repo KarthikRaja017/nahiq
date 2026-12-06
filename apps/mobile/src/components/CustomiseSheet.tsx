@@ -41,6 +41,9 @@ export function CustomiseSheet(props: {
   onAdd: (selection: CustomisedSelection, quantity: number) => void;
 }) {
   const { visible, item, initial, onClose, onAdd } = props;
+  // Serialised key: the parent builds a fresh `initial` object every render,
+  // so the effect must depend on its content, not its identity.
+  const initialKey = JSON.stringify(initial ?? null);
   const [variants, setVariants] = useState<ItemVariant[]>([]);
   const [addons, setAddons] = useState<ItemAddon[]>([]);
   const [groups, setGroups] = useState<CustomizationGroup[]>([]);
@@ -87,22 +90,47 @@ export function CustomiseSheet(props: {
       );
       const gs: Record<string, string[] | string> = {};
       for (const grp of g) {
-        const saved = init?.groups?.[grp.id];
-        if (saved != null) {
-          gs[grp.id] = saved;
-        } else {
-          const defaults = grp.options.filter((o) => o.is_default && o.is_available);
-          if (grp.selection_type === "text") continue;
-          if (defaults.length > 0) {
-            gs[grp.id] = grp.selection_type === "single" ? [defaults[0].id] : defaults.map((o) => o.id);
+        // Saved answers arrive in several shapes depending on where the cart
+        // line came from: a plain string, a one-item array, or an object
+        // ({text | answer | value}), keyed by group id OR group name.
+        // Normalise all of them so text answers actually pre-fill.
+        const rawSaved =
+          init?.groups?.[grp.id] ??
+          init?.groups?.[grp.name] ??
+          (init?.groups
+            ? Object.entries(init.groups).find(([k]) => String(k) === String(grp.id))?.[1]
+            : undefined);
+        if (grp.selection_type === "text") {
+          const text =
+            typeof rawSaved === "string"
+              ? rawSaved
+              : Array.isArray(rawSaved)
+                ? rawSaved.map((x) => (typeof x === "string" ? x : "")).filter(Boolean).join(" ")
+                : rawSaved && typeof rawSaved === "object"
+                  ? String((rawSaved as Record<string, unknown>).text ?? (rawSaved as Record<string, unknown>).answer ?? (rawSaved as Record<string, unknown>).value ?? "")
+                  : "";
+          if (text) gs[grp.id] = text;
+          continue;
+        }
+        if (rawSaved != null) {
+          const ids = (Array.isArray(rawSaved) ? rawSaved : [rawSaved])
+            .map((x) => (typeof x === "string" ? x : typeof x === "object" && x != null ? String((x as Record<string, unknown>).id ?? (x as Record<string, unknown>).option_id ?? "") : String(x)))
+            .filter(Boolean);
+          if (ids.length > 0) {
+            gs[grp.id] = grp.selection_type === "single" ? [ids[0]] : ids;
+            continue;
           }
+        }
+        const defaults = grp.options.filter((o) => o.is_default && o.is_available);
+        if (defaults.length > 0) {
+          gs[grp.id] = grp.selection_type === "single" ? [defaults[0].id] : defaults.map((o) => o.id);
         }
       }
       setGroupSelections(gs);
       setLoadingOpts(false);
     });
     return () => { live = false; };
-  }, [visible, item]);
+  }, [visible, item, initialKey]);
 
   const visibleGroups = useMemo(
     () => groups.filter((g) => groupVisible(g, groupSelections)),

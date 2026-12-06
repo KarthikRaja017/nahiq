@@ -8,7 +8,7 @@ import { useAuth } from "../store/auth";
 import { C, EmptyState, PrimaryButton, VegMark, styles } from "./ui";
 import { inr } from "../lib/format";
 import { CustomiseSheet, type CustomisedSelection } from "./CustomiseSheet";
-import type { MenuItem } from "@nahiq/api-client";
+import type { MenuItem, Offer } from "@nahiq/api-client";
 
 /**
  * Cart — items with customisations + images, quantity controls,
@@ -34,6 +34,8 @@ export function CartView() {
   const [couponMsg, setCouponMsg] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ item: MenuItem; key: string } | null>(null);
   const [offers, setOffers] = useState<{ code: string; discount_type: string; discount_value: number }[]>([]);
+  const [liveOffers, setLiveOffers] = useState<Offer[]>([]);
+  const [selectedOffer, setSelectedOffer] = useState<Offer | null>(null);
 
   // Best-effort cart sync: keep the server cart in step with the local one
   // when logged in; offline, the local cart is the source of truth.
@@ -50,10 +52,13 @@ export function CartView() {
   }, [user, restaurantId, items]);
 
   useEffect(() => {
-    if (!restaurantId) { setOffers([]); return; }
+    if (!restaurantId) { setOffers([]); setLiveOffers([]); return; }
     void api.listCoupons(restaurantId)
       .then((cs) => setOffers(cs.filter((c) => c.is_active).slice(0, 3)))
       .catch(() => setOffers([]));
+    void api.activeOffers(restaurantId)
+      .then((os) => setLiveOffers(os.slice(0, 3)))
+      .catch(() => setLiveOffers([]));
   }, [restaurantId]);
 
   const applyCoupon = async () => {
@@ -63,6 +68,7 @@ export function CartView() {
     try {
       const res = await api.validateCoupon({ code, restaurant_id: restaurantId, subtotal_paise: subtotal });
       setCouponApplied(true);
+      setSelectedOffer(null);
       setDiscount(res.discount_paise);
       setCouponMsg(`${res.code} applied — ${inr(res.discount_paise)} off (server total is final).`);
     } catch (err) {
@@ -167,13 +173,28 @@ export function CartView() {
           </View>
         ))}
 
-        {offers.length > 0 ? (
+        {offers.length > 0 || liveOffers.length > 0 ? (
           <View style={[styles.card, { marginTop: 16, backgroundColor: "#FFF4E8", borderColor: "#FFD9B0" }]}>
             <Text style={[styles.sectionTitle, { fontSize: 15 }]}>Offers at this restaurant</Text>
+            {liveOffers.map((o) => (
+              <Pressable
+                key={`offer-${o.id}`}
+                onPress={() => { setSelectedOffer(o); setCouponApplied(false); setDiscount(0); setCouponMsg(`${o.name} will be applied at checkout — the server confirms the discount.`); }}
+                style={{ paddingVertical: 6 }}
+              >
+                <Text style={{ fontSize: 14, color: C.text, fontWeight: "600" }}>
+                  {o.name} — {o.discount_type === "percent" ? `${o.discount_value}% off` : o.discount_type === "fixed" ? `${inr(o.discount_value)} off` : o.discount_type === "bogo" ? `Buy ${o.buy_quantity ?? 1} get ${o.free_quantity ?? 1} free` : "Free item"}
+                  {selectedOffer?.id === o.id ? " ✓" : ""}
+                </Text>
+                <Text style={{ fontSize: 12, color: C.textSecondary }}>
+                  {o.funding_source === "nahiq_funded" ? "NahiQ promotion · " : ""}Tap to apply at checkout (one discount per order)
+                </Text>
+              </Pressable>
+            ))}
             {offers.map((o) => (
               <Pressable
                 key={o.code}
-                onPress={() => { setCoupon(o.code); setCouponApplied(false); setDiscount(0); }}
+                onPress={() => { setCoupon(o.code); setCouponApplied(false); setDiscount(0); setSelectedOffer(null); }}
                 style={{ paddingVertical: 6 }}
               >
                 <Text style={{ fontSize: 14, color: C.text, fontWeight: "600" }}>
@@ -232,7 +253,7 @@ export function CartView() {
         <View style={{ height: 24 }} />
       </ScrollView>
       <View style={{ padding: 16, borderTopWidth: 1, borderTopColor: C.border }}>
-        <PrimaryButton label={`Proceed to checkout · ${inr(subtotal - discount)}`} onPress={() => router.push({ pathname: "/checkout", params: { coupon: couponApplied ? coupon.trim().toUpperCase() : "" } })} />
+        <PrimaryButton label={`Proceed to checkout · ${inr(subtotal - discount)}`} onPress={() => router.push({ pathname: "/checkout", params: { coupon: couponApplied ? coupon.trim().toUpperCase() : "", offer: selectedOffer ? String(selectedOffer.id) : "" } })} />
       </View>
 
       <CustomiseSheet

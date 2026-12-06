@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { ChevronDown, Clock, MapPin, Search, Star, Zap } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { Offer } from "@nahiq/api-client";
 import { api, errorMessage } from "../../src/lib/api";
 import { useAuth } from "../../src/store/auth";
 import { useLocation, DEFAULT_NEARBY_RADIUS_KM, NEARBY_RADII } from "../../src/store/location";
@@ -81,9 +82,29 @@ export default function Home() {
     queryFn: () => api.listCoupons().catch(() => []),
     staleTime: 60_000,
   });
+
+  // Live offers (restaurant + NahiQ platform offers) for the first few
+  // open restaurants — feeds the Home promos strip.
+  const openRestaurants = useMemo(() => restaurants.filter((r) => r.is_open && r.accepts_orders), [restaurants]);
+  const promoOffersQuery = useQuery({
+    queryKey: ["offers", "home", openRestaurants.slice(0, 6).map((r) => r.id).join(",")],
+    queryFn: async () => {
+      const lists = await Promise.all(
+        openRestaurants.slice(0, 6).map((r) => api.activeOffers(String(r.id)).catch(() => [] as Offer[])),
+      );
+      return lists.flat();
+    },
+    enabled: openRestaurants.length > 0,
+    staleTime: 60_000,
+  });
+  const promoOffers = promoOffersQuery.data ?? [];
   const offerRestaurantIds = useMemo(
-    () => new Set((offersQuery.data ?? []).filter((c) => c.is_active && c.restaurant_id).map((c) => String(c.restaurant_id))),
-    [offersQuery.data],
+    () =>
+      new Set([
+        ...(offersQuery.data ?? []).filter((c) => c.is_active && c.restaurant_id).map((c) => String(c.restaurant_id)),
+        ...promoOffers.filter((o) => o.restaurant_id).map((o) => String(o.restaurant_id)),
+      ]),
+    [offersQuery.data, promoOffers],
   );
 
   // Popular dishes: best-sellers from the nearest restaurants' menus.
@@ -112,7 +133,6 @@ export default function Home() {
   });
   const dishes = dishesQuery.data ?? [];
 
-  const openRestaurants = useMemo(() => restaurants.filter((r) => r.is_open && r.accepts_orders), [restaurants]);
   const quickPickup = useMemo(
     () => openRestaurants.filter((r) => (r.avg_pickup_minutes ?? 99) <= 30).slice(0, 5),
     [openRestaurants],
@@ -293,6 +313,42 @@ export default function Home() {
                   accessibilityLabel={b.alt_text ?? "Promotion"}
                 />
               ))}
+            </ScrollView>
+          </View>
+        ) : null}
+
+        {/* Live offers from restaurants + NahiQ platform offers */}
+        {promoOffers.length > 0 ? (
+          <View style={{ marginBottom: 18 }}>
+            <SectionHeader title="Live offers" />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingTop: 12 }}>
+              {promoOffers.slice(0, 8).map((o) => {
+                const restaurant = restaurants.find((r) => String(r.id) === String(o.restaurant_id));
+                const deal =
+                  o.discount_type === "percent"
+                    ? `${o.discount_value}% off`
+                    : o.discount_type === "fixed"
+                      ? `${inr(o.discount_value)} off`
+                      : o.discount_type === "bogo"
+                        ? `Buy ${o.buy_quantity ?? 1} get ${o.free_quantity ?? 1} free`
+                        : "Free item";
+                return (
+                  <Pressable
+                    key={o.id}
+                    onPress={() => o.restaurant_id && router.push(`/restaurant/${o.restaurant_id}`)}
+                    style={{ width: 220, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 14, backgroundColor: "#FFF7ED" }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: "800", color: C.orange }}>
+                      {o.funding_source === "nahiq_funded" ? "NAHIQ PROMOTION" : "OFFER"}
+                    </Text>
+                    <Text style={{ fontSize: 15, fontWeight: "800", color: C.text, marginTop: 4 }}>{deal}</Text>
+                    <Text style={{ fontSize: 13, fontWeight: "700", color: C.text, marginTop: 2 }} numberOfLines={1}>{o.name}</Text>
+                    <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 2 }} numberOfLines={1}>
+                      {restaurant?.name ?? "All restaurants"}{o.min_order_paise ? ` · min ${inr(o.min_order_paise)}` : ""}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </ScrollView>
           </View>
         ) : null}

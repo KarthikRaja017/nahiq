@@ -15,10 +15,12 @@ from slowapi.errors import RateLimitExceeded
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
 from app.core.rate_limit import limiter
-from app.routers import (admin, analytics, auth, carts, coupons, customers,
-                         customisations, discovery, images, notifications,
-                         orders, payments, pickup, restaurants, reviews,
-                         seed, subscriptions, uploads, waitlist, zones)
+from app.routers import (admin, advertising, analytics, auth, carts, coupons,
+                         customers, customisations, discovery, images,
+                         notifications, offers, orders, payments, pickup,
+                         restaurants, reviews, seed, subscriptions, uploads,
+                         waitlist, zones)
+from app.services.advertising import ensure_ad_packages
 from app.services.seed_service import ensure_plans
 
 WEAK_SECRETS = {"", "dev-secret-change-me", "dev-only-secret-change-in-production",
@@ -45,6 +47,7 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         ensure_plans(db)
+        ensure_ad_packages(db)
         db.commit()
     finally:
         db.close()
@@ -78,6 +81,8 @@ app.include_router(restaurants.router, prefix="/api/v1")
 app.include_router(customers.router, prefix="/api/v1")
 app.include_router(carts.router, prefix="/api/v1")
 app.include_router(coupons.router, prefix="/api/v1")
+app.include_router(offers.router, prefix="/api/v1")
+app.include_router(advertising.router, prefix="/api/v1")
 app.include_router(waitlist.router, prefix="/api/v1")
 app.include_router(pickup.router, prefix="/api/v1")
 app.include_router(orders.router, prefix="/api/v1")

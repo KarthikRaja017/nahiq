@@ -69,13 +69,13 @@ export default function Profile() {
       <Row label="Reorder" icon={<RotateCcw size={20} color={C.primaryPurple} />} onPress={() => router.push("/(tabs)/orders")} />
       <Row label="Ratings & Reviews" icon={<Star size={20} color={C.primaryPurple} />} onPress={() => router.push("/(tabs)/orders")} />
       <Row label="Notifications" icon={<Bell size={20} color={C.primaryPurple} />} onPress={() => router.push("/notifications")} />
-      <Row label="Payment History" icon={<CreditCard size={20} color={C.primaryPurple} />} onPress={() => router.push("/(tabs)/orders")} />
+      <Row label="Payment History" icon={<CreditCard size={20} color={C.primaryPurple} />} onPress={() => router.push("/payment-history")} />
 
       <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Profile & settings</Text>
-      <Row label="My Profile" icon={<User size={20} color={C.primaryPurple} />} onPress={() => router.push("/saved-locations")} />
+      <Row label="My Profile" icon={<User size={20} color={C.primaryPurple} />} onPress={() => router.push("/my-profile")} />
       <Row label="Saved locations" icon={<MapPin size={20} color={C.primaryPurple} />} onPress={() => router.push("/saved-locations")} />
       <Row label="Notification preferences" icon={<Bell size={20} color={C.primaryPurple} />} onPress={() => router.push("/notifications")} />
-      <Row label="Account Settings" icon={<Settings size={20} color={C.primaryPurple} />} onPress={() => router.push("/notifications")} />
+      <Row label="Account Settings" icon={<Settings size={20} color={C.primaryPurple} />} onPress={() => router.push("/account-settings")} />
 
       <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Support & legal</Text>
       <Row label="Help & support" icon={<HelpCircle size={20} color={C.primaryPurple} />} onPress={() => router.push("/help")} />

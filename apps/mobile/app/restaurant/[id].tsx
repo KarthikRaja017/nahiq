@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Clock, Heart, MapPin, ShoppingBag, Star } from "lucide-react-native";
 import type { MenuItem } from "@nahiq/api-client";
 import { api, errorMessage } from "../../src/lib/api";
+import { isLoggedInNow } from "../../src/store/auth";
 import { useCart } from "../../src/store/cart";
 import { usePreferences } from "../../src/store/preferences";
 import { CustomiseSheet, type CustomisedSelection } from "../../src/components/CustomiseSheet";
@@ -51,11 +52,63 @@ export default function RestaurantDetail() {
     queryFn: () => api.listCoupons(String(id)).catch(() => []),
     enabled: Boolean(id),
   });
+  const liveOffersQuery = useQuery({
+    queryKey: ["offers", "restaurant", id],
+    queryFn: () => api.activeOffers(String(id)).catch(() => []),
+    enabled: Boolean(id),
+  });
   const reviewsQuery = useQuery({
     queryKey: ["reviews", "restaurant", id],
     queryFn: () => api.listRestaurantReviews(String(id)).catch(() => []),
     enabled: Boolean(id),
   });
+  // Real ad events: if this restaurant has a live, admin-approved campaign,
+  // record one impression per view and one menu visit per menu view.
+  const liveAdQuery = useQuery({
+    queryKey: ["live-ad", "restaurant", id],
+    queryFn: () => api.liveAdCampaignForRestaurant(String(id)).catch(() => ({ campaign_id: null, restaurant_id: Number(id) })),
+    enabled: Boolean(id),
+    staleTime: 60_000,
+  });
+  const liveCampaignId = liveAdQuery.data?.campaign_id ?? null;
+  const [adEventSent, setAdEventSent] = useState(false);
+  useEffect(() => {
+    if (!liveCampaignId || adEventSent || !isLoggedInNow()) return;
+    setAdEventSent(true);
+    void api.recordAdEvent(liveCampaignId, "impression").catch(() => undefined);
+    void api.recordAdEvent(liveCampaignId, "menu_visit").catch(() => undefined);
+  }, [liveCampaignId, adEventSent]);
+  // Favourite dishes (server-side, with thumbnails on the Favourites screen).
+  const favItemsQuery = useQuery({
+    queryKey: ["favourite-items"],
+    queryFn: () => api.listMyFavouriteItems().catch(() => []),
+    enabled: isLoggedInNow(),
+    staleTime: 30_000,
+  });
+  const favItemIds = useMemo(() => new Set((favItemsQuery.data ?? []).map((f) => String(f.menu_item_id))), [favItemsQuery.data]);
+  const [reported, setReported] = useState<Set<number>>(new Set());
+  const toggleFavItem = async (item: MenuItem) => {
+    if (!isLoggedInNow()) { Alert.alert("Log in to save dishes", "Favourite dishes are saved to your account."); return; }
+    try {
+      if (favItemIds.has(String(item.id))) await api.removeMyFavouriteItem(item.id);
+      else await api.addMyFavouriteItem(item.id);
+      void favItemsQuery.refetch();
+    } catch (err) { Alert.alert("Could not save", errorMessage(err)); }
+  };
+  const reportReview = (reviewId: number) => {
+    Alert.alert("Report this review?", "It will be flagged for moderation.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Report",
+        onPress: async () => {
+          try {
+            await api.reportReview(reviewId);
+            setReported((prev) => new Set(prev).add(reviewId));
+          } catch (err) { Alert.alert("Could not report", errorMessage(err)); }
+        },
+      },
+    ]);
+  };
   const capacityQuery = useQuery({
     queryKey: ["kitchen-capacity", "restaurant", id],
     queryFn: () => api.getKitchenCapacity(String(id)).catch(() => null),
@@ -173,6 +226,7 @@ export default function RestaurantDetail() {
   const isFav = favourites.includes(String(restaurant.id));
   const ready = readyQuery.data;
   const offers = (offersQuery.data ?? []).filter((c) => c.is_active);
+  const liveOffers = liveOffersQuery.data ?? [];
   const reviews = reviewsQuery.data ?? [];
   const capacity = capacityQuery.data;
 
@@ -201,6 +255,11 @@ export default function RestaurantDetail() {
           <Text style={{ fontSize: 14, color: C.textSecondary, marginTop: 4 }}>
             {restaurant.cuisines.join(" • ") || "Restaurant"}
           </Text>
+          {restaurant.sponsored ? (
+            <View style={{ alignSelf: "flex-start", backgroundColor: "#FFF4E8", borderRadius: 9999, paddingHorizontal: 10, paddingVertical: 4, marginTop: 10 }}>
+              <Text style={{ fontSize: 11, fontWeight: "800", color: C.orange }}>SPONSORED</Text>
+            </View>
+          ) : null}
           <View style={{ flexDirection: "row", gap: 16, marginTop: 12, flexWrap: "wrap" }}>
             {restaurant.rating != null ? (
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
@@ -240,15 +299,23 @@ export default function RestaurantDetail() {
             <Text style={{ fontSize: 14, color: C.textSecondary, lineHeight: 20, marginTop: 10 }}>{restaurant.description}</Text>
           ) : null}
 
-          {offers.length > 0 ? (
+          {offers.length > 0 || liveOffers.length > 0 ? (
             <View style={{ backgroundColor: "#FFF4E8", borderRadius: 12, padding: 12, marginTop: 14 }}>
               <Text style={{ fontSize: 13, fontWeight: "800", color: C.text }}>Available offers</Text>
+              {liveOffers.slice(0, 3).map((o) => (
+                <Text key={`offer-${o.id}`} style={{ fontSize: 13, color: C.textSecondary, marginTop: 4 }}>
+                  {o.name} — {o.discount_type === "percent" ? `${o.discount_value}% off` : o.discount_type === "fixed" ? `${inr(o.discount_value)} off` : o.discount_type === "bogo" ? `Buy ${o.buy_quantity ?? 1} get ${o.free_quantity ?? 1} free` : "Free item"}
+                  {o.min_order_paise > 0 ? ` on orders above ${inr(o.min_order_paise)}` : ""}
+                  {o.funding_source === "nahiq_funded" ? " · NahiQ promotion" : ""}
+                </Text>
+              ))}
               {offers.slice(0, 3).map((o) => (
                 <Text key={o.id} style={{ fontSize: 13, color: C.textSecondary, marginTop: 4 }}>
                   {o.code} — {o.discount_type === "percent" ? `${o.discount_value}% off` : `${inr(o.discount_value)} off`}
                   {o.min_order_paise > 0 ? ` on orders above ${inr(o.min_order_paise)}` : ""}
                 </Text>
               ))}
+              <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 6 }}>Offers are applied in the cart — one discount per order, confirmed by the server at checkout.</Text>
             </View>
           ) : null}
 
@@ -330,12 +397,17 @@ export default function RestaurantDetail() {
                     {item.image_url ? (
                       <Image source={{ uri: item.image_url }} style={{ width: 72, height: 72, borderRadius: 12 }} resizeMode="cover" />
                     ) : null}
-                    <PrimaryButton
-                      label={open ? "Add" : "Closed"}
-                      disabled={!open}
-                      onPress={() => setCustomising(item)}
-                      style={{ paddingVertical: 8, paddingHorizontal: 16, marginTop: 8 }}
-                    />
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 8 }}>
+                      <Pressable onPress={() => void toggleFavItem(item)} hitSlop={8} accessibilityLabel={favItemIds.has(String(item.id)) ? "Remove dish from favourites" : "Save dish to favourites"}>
+                        <Heart size={20} color={favItemIds.has(String(item.id)) ? C.orange : C.textSecondary} fill={favItemIds.has(String(item.id)) ? C.orange : "transparent"} />
+                      </Pressable>
+                      <PrimaryButton
+                        label={open ? "Add" : "Closed"}
+                        disabled={!open}
+                        onPress={() => setCustomising(item)}
+                        style={{ paddingVertical: 8, paddingHorizontal: 16 }}
+                      />
+                    </View>
                   </View>
                 </View>
               </Pressable>
@@ -347,9 +419,16 @@ export default function RestaurantDetail() {
               <Text style={[styles.sectionTitle, { marginTop: 18 }]}>Reviews</Text>
               {reviews.slice(0, 5).map((r) => (
                 <View key={r.id} style={[styles.card, { marginTop: 10 }]}>
-                  <Text style={{ fontSize: 14, fontWeight: "700", color: C.text }}>
-                    {"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)}
-                  </Text>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                    <Text style={{ fontSize: 14, fontWeight: "700", color: C.text }}>
+                      {"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)}
+                    </Text>
+                    <Pressable onPress={() => reportReview(r.id)} hitSlop={8} disabled={reported.has(r.id)}>
+                      <Text style={{ fontSize: 12, color: reported.has(r.id) ? C.success : C.textSecondary, fontWeight: "700" }}>
+                        {reported.has(r.id) ? "Reported" : "Report"}
+                      </Text>
+                    </Pressable>
+                  </View>
                   {r.comment ? (
                     <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 4, lineHeight: 18 }}>{r.comment}</Text>
                   ) : null}

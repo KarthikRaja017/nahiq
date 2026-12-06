@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Alert, Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import QRCode from "react-native-qrcode-svg";
 import { orderStatusMeta, paymentStatusMeta } from "@nahiq/design-system";
-import type { OrderStatus, PickupPass } from "@nahiq/api-client";
+import type { OrderStatus, PickupPass, ReorderPreview } from "@nahiq/api-client";
 import { api, errorMessage } from "../../src/lib/api";
 import { useCart } from "../../src/store/cart";
 import { C, ErrorView, LoadingView, PrimaryButton, styles } from "../../src/components/ui";
@@ -18,10 +18,12 @@ export default function OrderDetail() {
   const queryClient = useQueryClient();
   const [rating, setRating] = useState(0);
   const [review, setReview] = useState("");
+  const [itemRatings, setItemRatings] = useState<Record<string, number>>({});
   const [reviewSaved, setReviewSaved] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [reordering, setReordering] = useState(false);
+  const [reorderPreview, setReorderPreview] = useState<ReorderPreview | null>(null);
   const [pass, setPass] = useState<PickupPass | null>(null);
   const [passError, setPassError] = useState<string | null>(null);
 
@@ -56,48 +58,73 @@ export default function OrderDetail() {
     return () => { live = false; };
   }, [order?.status, order?.id]);
 
+  // One-tap reorder — ALWAYS re-checks availability, prices and
+  // customisation options server-side first. If anything changed or is
+  // unavailable, the diff is shown and nothing is added until the
+  // customer confirms.
   const reorder = async () => {
     if (!order) return;
     setReordering(true);
     try {
-      const menu = await api.getRestaurantMenu(String(order.restaurant_id));
-      const all = [...(menu.categories ?? []).flatMap((c) => c.items), ...(menu.uncategorised ?? [])];
-      const byId = new Map(all.map((m) => [String(m.id), m]));
-      const unavailable: string[] = [];
-      const cart = useCart.getState();
-      let added = 0;
-      for (const line of order.items ?? []) {
-        const current = byId.get(String(line.menu_item_id));
-        if (!current || !current.is_available) {
-          unavailable.push(line.item_name ?? "Item");
-          continue;
-        }
-        const label = (line.customisation_snapshots ?? [])
-          .map((s) => s.option_name ?? s.group_name)
-          .join(" · ");
-        cart.addItem(String(order.restaurant_id), "", {
-          menuItemId: String(line.menu_item_id),
-          name: line.item_name ?? current.name,
-          isVeg: current.is_veg,
-          unitPricePaise: current.price_paise,
-          basePricePaise: current.price_paise,
-          customisations: line.customisations ?? {},
-          customisationLabel: label,
-          imageUrl: current.image_url ?? null,
-        }, line.quantity);
-        added += 1;
-      }
-      if (added === 0) {
+      const preview = await api.reorderPreview(String(order.id));
+      if (!preview.lines.length) {
         Alert.alert("Nothing to reorder", "All items from this order are unavailable right now.");
         return;
       }
-      if (unavailable.length > 0) {
-        Alert.alert(
-          "Reorder ready",
-          `${added} item(s) added to your cart with today's prices. Unavailable now: ${unavailable.join(", ")}.`,
-          [{ text: "View cart", onPress: () => router.push("/cart") }, { text: "OK" }],
-        );
+      if (preview.all_available && !preview.has_changes) {
+        await addPreviewToCart(preview);
+        router.push("/cart");
       } else {
+        setReorderPreview(preview);
+      }
+    } catch (err) {
+      Alert.alert("Could not reorder", errorMessage(err));
+    } finally {
+      setReordering(false);
+    }
+  };
+
+  const addPreviewToCart = async (preview: ReorderPreview) => {
+    if (!order) return;
+    // Current menu for veg flags (the preview carries price + availability).
+    const menu = await api.getRestaurantMenu(String(preview.restaurant_id)).catch(() => null);
+    const all = menu ? [...(menu.categories ?? []).flatMap((c) => c.items), ...(menu.uncategorised ?? [])] : [];
+    const byId = new Map(all.map((m) => [String(m.id), m]));
+    const cart = useCart.getState();
+    let added = 0;
+    for (const line of preview.lines) {
+      if (line.status === "unavailable") continue;
+      const orig = (order.items ?? []).find((it) => String(it.menu_item_id) === String(line.menu_item_id));
+      const current = byId.get(String(line.menu_item_id));
+      const label = (orig?.customisation_snapshots ?? [])
+        .map((s) => s.option_name ?? s.group_name)
+        .join(" · ");
+      const price = line.current_unit_price_paise ?? line.old_unit_price_paise;
+      cart.addItem(String(preview.restaurant_id), "", {
+        menuItemId: String(line.menu_item_id),
+        name: line.name,
+        isVeg: current?.is_veg ?? true,
+        unitPricePaise: price,
+        basePricePaise: price,
+        customisations: orig?.customisations ?? {},
+        customisationLabel: label,
+        imageUrl: line.image_url ?? current?.image_url ?? null,
+      }, line.quantity);
+      added += 1;
+    }
+    if (added === 0) {
+      Alert.alert("Nothing to reorder", "All items from this order are unavailable right now.");
+      return false;
+    }
+    return true;
+  };
+
+  const confirmReorder = async () => {
+    if (!reorderPreview) return;
+    setReordering(true);
+    try {
+      if (await addPreviewToCart(reorderPreview)) {
+        setReorderPreview(null);
         router.push("/cart");
       }
     } catch (err) {
@@ -111,7 +138,13 @@ export default function OrderDetail() {
     if (!order || rating === 0) return;
     setReviewError(null);
     try {
-      await api.createReview({ order_id: Number(order.id), rating, comment: review.trim() || undefined });
+      // Per-item stars are appended to the comment so the restaurant sees
+      // them alongside the order rating (reviews are order-level).
+      const itemNotes = Object.entries(itemRatings)
+        .map(([name, stars]) => `${name} ★${stars}`)
+        .join(" · ");
+      const comment = [review.trim(), itemNotes].filter(Boolean).join(itemNotes ? "\nItems: " : "") || undefined;
+      await api.createReview({ order_id: Number(order.id), rating, comment });
       setReviewSaved(true);
     } catch (err) {
       setReviewError(errorMessage(err));
@@ -277,7 +310,11 @@ export default function OrderDetail() {
         {(order.items ?? []).length > 0 ? (
           <>
             {(order.items ?? []).map((it, idx) => (
-              <View key={it.id ?? idx} style={{ paddingVertical: 3 }}>
+              <View key={it.id ?? idx} style={{ paddingVertical: 3, flexDirection: "row", gap: 10 }}>
+                {it.image_url ? (
+                  <Image source={{ uri: it.image_url }} style={{ width: 40, height: 40, borderRadius: 8 }} />
+                ) : null}
+                <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
                   <Text style={{ color: C.text, flex: 1 }}>
                     {it.quantity} × {it.name ?? it.item_name ?? "Item"}
@@ -293,6 +330,7 @@ export default function OrderDetail() {
                       .join(" · ")}
                   </Text>
                 ) : null}
+                </View>
               </View>
             ))}
             <View style={[styles.divider, { marginVertical: 8 }]} />
@@ -338,6 +376,57 @@ export default function OrderDetail() {
         style={{ marginTop: 12 }}
       />
 
+      {reorderPreview ? (
+        <View style={[styles.card, { marginTop: 16, borderColor: C.orange, borderWidth: 1 }]}>
+          <Text style={[styles.sectionTitle, { fontSize: 15 }]}>Before you reorder — things changed</Text>
+          <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 4 }}>
+            Checked just now against today&apos;s menu. Only available items will be added, at today&apos;s prices.
+          </Text>
+          {reorderPreview.lines.map((line) => (
+            <View key={line.menu_item_id} style={{ flexDirection: "row", gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: C.border, marginTop: 8 }}>
+              {line.image_url ? <Image source={{ uri: line.image_url }} style={{ width: 44, height: 44, borderRadius: 8 }} /> : null}
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontWeight: "700", color: C.text }}>
+                  {line.quantity} × {line.name}
+                  {line.status === "unavailable" ? " — unavailable" : line.status === "changed" ? " — changed" : ""}
+                </Text>
+                {line.changes.map((c) => (
+                  <Text key={c} style={{ fontSize: 13, color: line.status === "unavailable" ? C.danger : C.orange, marginTop: 2 }}>{c}</Text>
+                ))}
+                {line.status !== "unavailable" ? (
+                  <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 2 }}>
+                    {inr(line.old_unit_price_paise)}
+                    {line.current_unit_price_paise != null && line.current_unit_price_paise !== line.old_unit_price_paise
+                      ? ` → ${inr(line.current_unit_price_paise)}`
+                      : ""} each
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+          ))}
+          <View style={[styles.divider, { marginVertical: 8 }]} />
+          <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+            <Text style={{ color: C.textSecondary }}>New subtotal</Text>
+            <Text style={{ fontWeight: "600", color: C.text }}>{inr(reorderPreview.new_subtotal_paise)}</Text>
+          </View>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 2 }}>
+            <Text style={{ color: C.textSecondary }}>GST ({Math.round(reorderPreview.gst_rate * 100)}%)</Text>
+            <Text style={{ fontWeight: "600", color: C.text }}>{inr(reorderPreview.new_gst_paise)}</Text>
+          </View>
+          <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+            <Text style={{ fontWeight: "800", color: C.text }}>New total</Text>
+            <Text style={{ fontWeight: "800", color: C.text }}>{inr(reorderPreview.new_total_paise)}</Text>
+          </View>
+          <PrimaryButton
+            label={reordering ? "Adding…" : "Add available items to cart"}
+            onPress={() => void confirmReorder()}
+            loading={reordering}
+            style={{ marginTop: 12 }}
+          />
+          <PrimaryButton label="Cancel" onPress={() => setReorderPreview(null)} variant="outline" style={{ marginTop: 8 }} />
+        </View>
+      ) : null}
+
       {order.payment_status === "PAID" ? (
         <PrimaryButton
           label="View / Download Invoice"
@@ -374,6 +463,23 @@ export default function OrderDetail() {
             multiline
             editable={!reviewSaved}
           />
+          <Text style={{ fontSize: 13, fontWeight: "700", color: C.text, marginTop: 14 }}>Rate the dishes (optional)</Text>
+          {(order.items ?? []).map((it) => {
+            const name = it.name ?? it.item_name ?? "Item";
+            const stars = itemRatings[name] ?? 0;
+            return (
+              <View key={String(it.menu_item_id ?? name)} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6 }}>
+                <Text style={{ fontSize: 13, color: C.text, flex: 1 }} numberOfLines={1}>{name}</Text>
+                <View style={{ flexDirection: "row", gap: 2 }}>
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <Pressable key={n} onPress={() => setItemRatings({ ...itemRatings, [name]: n })} disabled={reviewSaved} hitSlop={4}>
+                      <Text style={{ fontSize: 18, color: stars >= n ? C.orange : C.border }}>★</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            );
+          })}
           {reviewError ? <Text style={styles.fieldError}>{reviewError}</Text> : null}
           <PrimaryButton
             label={reviewSaved ? "Thanks — review saved" : "Save rating"}

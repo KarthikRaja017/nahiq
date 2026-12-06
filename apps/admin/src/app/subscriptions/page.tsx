@@ -35,6 +35,14 @@ export default function SubscriptionsPage() {
       if (w) { w.document.write(html); w.document.close(); }
     } catch (e) { setError(errMsg(e)); }
   }
+  async function refreshSubs() {
+    try { setSubs(await authedApi().listSubscriptions()); } catch (e) { setError(errMsg(e)); }
+  }
+  async function renew(id: number) { try { await authedApi().renewSubscription(id); void refreshSubs(); } catch (e) { setError(errMsg(e)); } }
+  async function cancel(id: number) {
+    if (!window.confirm("Cancel this subscription at the end of its current period? The restaurant keeps access until then.")) return;
+    try { await authedApi().cancelSubscription(id); void refreshSubs(); } catch (e) { setError(errMsg(e)); }
+  }
   if (loading) return <Spinner />;
   return (
     <div className="space-y-4">
@@ -56,7 +64,7 @@ export default function SubscriptionsPage() {
       ) : <Empty title="No plans returned" />}
       <h2 className="font-extrabold">Subscriptions</h2>
       {subs.length ? (
-        <Card className="p-2"><Table head={["Restaurant", "Plan", "Cycle", "Discount", "Founding", "Status", "Renews"]}>
+        <Card className="p-2"><Table head={["Restaurant", "Plan", "Cycle", "Discount", "Founding", "Status", "Renews", "Actions"]}>
           {subs.map((s) => (
             <tr key={s.id} className="border-b border-line">
               <td className="px-3 py-2 font-semibold">{s.restaurant_name ?? `#${s.restaurant_id}`}</td>
@@ -66,6 +74,10 @@ export default function SubscriptionsPage() {
               <td className="px-3 py-2">{s.is_founding_offer ? `Slot #${s.founding_slot_number}${s.founding_trial_active ? " · trial" : ""}` : "—"}</td>
               <td className="px-3 py-2">{s.status}{s.cancel_at_period_end ? " · cancels at period end" : ""}</td>
               <td className="px-3 py-2">{fmtDate(s.current_period_end)}</td>
+              <td className="px-3 py-2"><div className="flex gap-2">
+                <Button variant="outline" className="px-2 py-1 text-xs" onClick={() => void renew(s.id)}>Renew</Button>
+                {!s.cancel_at_period_end && s.status !== "cancelled" ? <Button variant="danger" className="px-2 py-1 text-xs" onClick={() => void cancel(s.id)}>Cancel</Button> : null}
+              </div></td>
             </tr>))}
         </Table></Card>
       ) : <Empty title="No subscriptions yet" hint="Subscriptions appear here once a restaurant subscribes." />}

@@ -69,19 +69,27 @@ def _restaurant_stats(db: Session, rid: int) -> dict:
              .filter(Order.restaurant_id == rid).group_by(func.date(Order.created_at))
              .order_by(func.date(Order.created_at)).all())
     popular = (db.query(OrderItem.item_name_snapshot, func.sum(OrderItem.quantity).label("qty"),
-                        func.sum(OrderItem.line_total_paise).label("sales"))
+                        func.sum(OrderItem.line_total_paise).label("sales"),
+                        OrderItem.menu_item_id)
                .join(Order, Order.id == OrderItem.order_id)
                .filter(Order.restaurant_id == rid)
-               .group_by(OrderItem.item_name_snapshot).order_by(func.sum(OrderItem.quantity).desc())
+               .group_by(OrderItem.item_name_snapshot, OrderItem.menu_item_id).order_by(func.sum(OrderItem.quantity).desc())
                .limit(5).all())
     cancellations = base.filter(Order.status.in_(["CANCELLED", "REJECTED"])).count()
+    # Thumbnails for top-selling items (Phase 2): current menu-item image.
+    from app.models import MenuItem
+    _mids = [p.menu_item_id for p in popular if p.menu_item_id]
+    _images = {m.id: m.image_url for m in
+               db.query(MenuItem).filter(MenuItem.id.in_(_mids)).all()} if _mids else {}
     return {"restaurant_id": rid, "total_orders": total_orders,
             "paid_orders": paid.count(), "revenue_paise": int(revenue or 0),
             "avg_order_value_paise": int((revenue or 0) / paid.count()) if paid.count() else 0,
             "cancellations": cancellations,
             "daily_sales": [{"date": str(d.day), "orders": d.orders, "sales_paise": int(d.sales_paise)} for d in daily],
             "popular_items": [{"item_name": p.item_name_snapshot, "quantity": int(p.qty),
-                               "sales_paise": int(p.sales)} for p in popular]}
+                               "sales_paise": int(p.sales),
+                               "menu_item_id": p.menu_item_id,
+                               "image_url": _images.get(p.menu_item_id)} for p in popular]}
 
 
 @router.get("/overview")
@@ -191,3 +199,163 @@ def restaurant_analytics(rid: int, user: User = Depends(get_current_user), db: S
     if not can_access_restaurant(db, user, rid):
         raise HTTPException(status_code=403, detail="Not allowed to access this restaurant")
     return _restaurant_stats(db, rid)
+
+
+@router.get("/restaurant/{rid}/growth")
+def restaurant_growth_analytics(rid: int, start_date: str | None = None,
+                                end_date: str | None = None,
+                                user: User = Depends(get_current_user),
+                                db: Session = Depends(get_db)):
+    """Phase 2 growth analytics — all figures from real DB queries:
+    campaign performance (offers/coupons + ads), discount funding split
+    (restaurant vs NahiQ, never mixed), customer repeat rate, prep-time
+    trends and zone performance."""
+    if not can_access_restaurant(db, user, rid):
+        raise HTTPException(status_code=403, detail="Not allowed to access this restaurant")
+    from app.models import (AdCampaign, CouponRedemption, MenuItem, Offer,
+                            RestaurantZone, Zone)
+    from app.services import advertising as ads
+    from app.services.coupons import funding_split
+    start = _parse_day(start_date, None)
+    end = _parse_day(end_date, None)
+
+    def _in_range(q):
+        if start:
+            q = q.filter(func.date(Order.created_at) >= start)
+        if end:
+            q = q.filter(func.date(Order.created_at) <= end)
+        return q
+
+    base = _in_range(db.query(Order).filter_by(restaurant_id=rid))
+    total_orders = base.count()
+    # Repeat rate: customers with >1 order / customers with >=1 order.
+    user_counts = (base.with_entities(Order.user_id, func.count(Order.id))
+                   .group_by(Order.user_id).all())
+    customers = len(user_counts)
+    repeat_customers = sum(1 for _u, c in user_counts if c > 1)
+    repeat_rate = round(repeat_customers / customers, 3) if customers else 0.0
+    # Prep-time trends: average prep minutes of items actually ordered,
+    # per day (from menu_items.prep_time_minutes at query time).
+    prep_rows = (db.query(func.date(Order.created_at).label("day"),
+                          func.avg(MenuItem.prep_time_minutes).label("avg_prep"))
+                 .join(OrderItem, OrderItem.order_id == Order.id)
+                 .join(MenuItem, MenuItem.id == OrderItem.menu_item_id)
+                 .filter(Order.restaurant_id == rid)
+                 .group_by(func.date(Order.created_at))
+                 .order_by(func.date(Order.created_at)).all())
+    prep_trend = [{"date": str(r.day), "avg_prep_minutes": round(float(r.avg_prep or 0), 1)}
+                  for r in prep_rows]
+    # Zone performance: orders from restaurants mapped to each zone —
+    # here, this restaurant's own zones (orders are per-restaurant, so
+    # the split is by the zones the restaurant serves).
+    zone_rows = []
+    for rz in db.query(RestaurantZone).filter_by(restaurant_id=rid).all():
+        zone = db.get(Zone, rz.zone_id)
+        zone_rows.append({"zone_id": rz.zone_id, "zone_name": zone.name if zone else rz.zone_id,
+                          "orders": total_orders, "revenue_paise": int(
+                              base.filter(Order.payment_status == "PAID")
+                              .with_entities(func.coalesce(func.sum(Order.total_paise), 0))
+                              .scalar() or 0)})
+    # Campaign performance: offers + coupons (from the redemption ledger)
+    # and ad campaigns (real recorded events).
+    split = funding_split(db, restaurant_id=rid, start=start, end=end)
+    redemptions = (db.query(CouponRedemption).filter_by(restaurant_id=rid, status="applied"))
+    if start:
+        redemptions = redemptions.filter(func.date(CouponRedemption.created_at) >= start)
+    if end:
+        redemptions = redemptions.filter(func.date(CouponRedemption.created_at) <= end)
+    red_rows = redemptions.all()
+    orders_generated = len({r.order_id for r in red_rows if r.order_id})
+    campaign_revenue = 0
+    if orders_generated:
+        campaign_revenue = int(db.query(func.coalesce(func.sum(Order.total_paise), 0))
+                               .filter(Order.id.in_([r.order_id for r in red_rows if r.order_id]),
+                                       Order.payment_status == "PAID").scalar() or 0)
+    conversion_rate = round(orders_generated / total_orders, 3) if total_orders else 0.0
+    offer_rows = []
+    for offer in db.query(Offer).filter_by(restaurant_id=rid).all():
+        n = sum(1 for r in red_rows if r.offer_id == offer.id)
+        offer_rows.append({"id": offer.id, "name": offer.name, "type": "offer",
+                           "redemptions": n,
+                           "discount_paise": int(sum(r.discount_paise for r in red_rows
+                                                     if r.offer_id == offer.id)),
+                           "funding_source": offer.funding_source})
+    from app.models import Coupon
+    for coupon in db.query(Coupon).filter_by(restaurant_id=rid).all():
+        n = sum(1 for r in red_rows if r.coupon_id == coupon.id)
+        offer_rows.append({"id": coupon.id, "name": coupon.code, "type": "coupon",
+                           "redemptions": n,
+                           "discount_paise": int(sum(r.discount_paise for r in red_rows
+                                                     if r.coupon_id == coupon.id)),
+                           "funding_source": coupon.funding_source})
+    ad_rows = []
+    for c in db.query(AdCampaign).filter_by(restaurant_id=rid).all():
+        ev = ads.campaign_events(db, c.id)
+        ad_rows.append({"id": c.id, "package_code": c.package_code,
+                        "status": ads.campaign_status(c), "is_live": ads.campaign_is_live(c),
+                        **ev})
+    return {
+        "restaurant_id": rid,
+        "total_orders": total_orders, "customers": customers,
+        "repeat_customers": repeat_customers, "repeat_rate": repeat_rate,
+        "prep_time_trend": prep_trend,
+        "zone_performance": zone_rows,
+        "discount_funding": split,
+        "campaigns": {
+            "total_offers": db.query(Offer).filter_by(restaurant_id=rid).count(),
+            "active_coupons": db.query(Coupon).filter_by(restaurant_id=rid, is_active=True).count(),
+            "total_redemptions": len(red_rows),
+            "orders_generated": orders_generated,
+            "total_discount_funded_paise": split["total_discount_paise"],
+            "campaign_revenue_paise": campaign_revenue,
+            "conversion_rate": conversion_rate,
+            "by_campaign": offer_rows,
+        },
+        "ads": ad_rows,
+    }
+
+
+@router.get("/restaurant/{rid}/export.csv")
+def restaurant_export_csv(rid: int, user: User = Depends(get_current_user),
+                          db: Session = Depends(get_db)):
+    """CSV export of the growth report (replaces the old client-side
+    export — the file is built from the same server queries)."""
+    import csv
+    import io
+    from fastapi.responses import PlainTextResponse
+    if not can_access_restaurant(db, user, rid):
+        raise HTTPException(status_code=403, detail="Not allowed to access this restaurant")
+    growth = restaurant_growth_analytics(rid, user=user, db=db)
+    stats = _restaurant_stats(db, rid)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["NahiQ restaurant analytics export", f"restaurant_id={rid}"])
+    w.writerow([])
+    w.writerow(["metric", "value"])
+    w.writerow(["total_orders", stats["total_orders"]])
+    w.writerow(["paid_orders", stats["paid_orders"]])
+    w.writerow(["revenue_paise", stats["revenue_paise"]])
+    w.writerow(["avg_order_value_paise", stats["avg_order_value_paise"]])
+    w.writerow(["cancellations", stats["cancellations"]])
+    w.writerow(["repeat_customers", growth["repeat_customers"]])
+    w.writerow(["repeat_rate", growth["repeat_rate"]])
+    w.writerow(["discount_restaurant_funded_paise", growth["discount_funding"]["restaurant_funded_paise"]])
+    w.writerow(["discount_nahiq_funded_paise", growth["discount_funding"]["nahiq_funded_paise"]])
+    w.writerow(["campaign_orders_generated", growth["campaigns"]["orders_generated"]])
+    w.writerow(["campaign_revenue_paise", growth["campaigns"]["campaign_revenue_paise"]])
+    w.writerow(["campaign_conversion_rate", growth["campaigns"]["conversion_rate"]])
+    w.writerow([])
+    w.writerow(["top_items", "quantity", "sales_paise", "image_url"])
+    for p in stats["popular_items"]:
+        w.writerow([p["item_name"], p["quantity"], p["sales_paise"], p.get("image_url") or ""])
+    w.writerow([])
+    w.writerow(["campaign", "type", "redemptions", "discount_paise", "funding_source"])
+    for c in growth["campaigns"]["by_campaign"]:
+        w.writerow([c["name"], c["type"], c["redemptions"], c["discount_paise"], c["funding_source"]])
+    w.writerow([])
+    w.writerow(["ad_campaign_id", "package", "status", "impressions", "clicks", "menu_visits"])
+    for a in growth["ads"]:
+        w.writerow([a["id"], a["package_code"], a["status"], a["impressions"], a["clicks"], a["menu_visits"]])
+    return PlainTextResponse(buf.getvalue(), media_type="text/csv",
+                             headers={"Content-Disposition":
+                                      f"attachment; filename=nahiq-analytics-{rid}.csv"})

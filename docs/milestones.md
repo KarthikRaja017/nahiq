@@ -360,6 +360,97 @@ Restaurant dashboard (`apps/restaurant`):
 - Kitchen & Pickup: operating hours, item prep-time rules, kitchen capacity, max orders per window,
   pickup counters, busy mode, pause ordering, scheduled pickup limits.
 
+## Phase 2 (Growth) — Offers & Coupons, Advertising, Growth Analytics, Admin, Customer Account ✅ DONE (2026-12-06)
+
+Migration **013_phase2_growth.sql** (after 012): `offers` (%/fixed/BOGO/free-item, min/max discount,
+buy/free quantities, product/category/outlet/zone lists, eligibility, funding_source, banner image);
+coupon extension columns (max discount, first-order-only, per-customer limit, product/category/outlet/
+zone restrictions); `coupon_redemptions` ledger (applied|released — source of truth for limits and
+funding split); `orders.offer_id` + `orders.discount_funding_source`; `ad_packages` (5 seeded packages)
++ `ad_campaigns` (draft→pending_approval→approved/active, demo/paid payment, review reason) +
+`ad_events` (impression|click|menu_visit, real events only); `customer_favourite_items`.
+
+Backend:
+- Coupons/offers fully server-validated (`services/coupons.py`, `services/offers.py`): validity window,
+  min order, max-discount cap, total + per-customer limits, first-order-only, outlet/zone and
+  product/category restrictions. One discount per order — coupon OR offer, never both (400).
+  Redemption released (ledger + `used_count`) on cancellation and on payment failure (webhook).
+  Funding tracked separately restaurant-funded vs NahiQ-funded on every discount record; split in
+  growth analytics, CSV export and invoices (discount row labelled by funder).
+- Advertising (`routers/advertising.py`, `services/advertising.py`): packages are DB data (Local Boost
+  ₹499/7d, Featured ₹999/14d, Popular Choice ₹799/14d, Zone Sponsor ₹1,499/30d, Monthly Spotlight
+  ₹2,999/30d), never hardcoded in UI. Owners submit campaigns for approval (demo payment labelled
+  "demo — no real money moved"; live gateway path returns 503 without keys). Admin approval required
+  before live; rejection needs a reason. Sponsored restaurants get the "Sponsored" label on Home/
+  Explore from a live campaign as well as from a sponsored add-on. Events are recorded only for live
+  campaigns, from the mobile app — never fabricated. No ads in cart/checkout/payment/tracking.
+  `GET /advertising/restaurants/{id}/live` lets the app find the live campaign to record against.
+- Order preview + reorder preview (`services/order_service.py`): `POST /orders/preview` returns
+  server-computed subtotal/discount/GST/total (checkout no longer hardcodes 5% GST client-side);
+  `GET /orders/{id}/reorder-preview` re-checks availability, current prices and customisation options
+  and returns per-line status (available/changed/unavailable) with change text and new totals.
+- Growth analytics (`GET /analytics/restaurant/{id}/growth` + `export.csv`): repeat rate/customers,
+  prep-time trend, zone performance, funding split, campaign performance (redemptions, orders
+  generated, discount funded, campaign revenue, conversion rate), ad events; top items carry
+  thumbnails. `GET /restaurants` and `/restaurants/nearby` now also return `min_price_paise`
+  (cheapest available dish) — drives the Explore/Search "Price: low to high" sort.
+- Admin (`routers/admin.py`): platform promotions (NahiQ-funded coupons/offers), customer list +
+  detail (orders, favourites, redemptions, reviews, complaints), refunds list; refunds via
+  `POST /refunds` are never auto-issued — PENDING when no gateway is configured, with audit log.
+- Customers (`routers/customers.py`): favourite items CRUD + profile (display name, avatar, dietary
+  preference veg/non_veg/vegan/jain, date of birth). READY transition now creates an `order_ready`
+  notification carrying the order id, so the app can show the pickup counter + instructions.
+- Seed/demo images: verified-loading Unsplash photos per dish (24) and per restaurant cover (8) in
+  `services/seed_service.py` + `db/seed.sql`; every URL returned HTTP 200 when verified.
+- Tests: 21 new Phase 2 tests (coupon eligibility/limits, funding separation, redemption release on
+  cancel + payment failure, incompatible coupon+offer, ad approval flow, order preview server GST,
+  reorder preview diff, favourite items, profile + admin customer detail, platform promotions +
+  growth + CSV, READY notification, min-price/sponsored flag, live-campaign lookup + events).
+  Full backend suite: **121 passed** (100 existing + 21 new), verified 2026-12-06.
+  Verification found and fixed 7 bugs (see "Verification fixes" below); `py_compile`
+  clean on all backend files.
+
+Restaurant dashboard (`apps/restaurant`): Offers & Coupons rewritten as one page, three tabs
+(Offers / Coupons / Analytics) with banner upload + preview; Advertising rewritten against ad
+packages/campaigns (package cards from data, creative upload + preview, demo-payment labelling,
+status + real impressions/clicks/menu visits); Analytics adds a Campaigns & growth tab (funding
+split, repeat rate, prep-time trend, zone performance, campaign + ad performance) and CSV export;
+top-selling items show thumbnails.
+
+Super Admin (`apps/admin`): Ad Management (approve/reject with reason, package pricing/duration),
+Platform Promotions (NahiQ-funded, funding split shown), Customers (real list + detail page),
+Orders page gains a refunds section (reason required, audit-logged, PENDING when no gateway),
+Subscriptions gains Renew/Cancel actions, Banners & images (home banners, cuisine, zone images via
+the Phase 1 image endpoints).
+
+Customer mobile app (`apps/mobile`): Favourites now covers dishes (thumbnails, add/remove) as well
+as restaurants; Reorder shows the server diff (changed/unavailable lines, old→new prices, new
+totals) before anything is added; order detail shows item thumbnails and per-item stars in the
+review; restaurant page shows live offers (incl. NahiQ promotions), dish favourite hearts, review
+reporting, Sponsored label and real ad events; Home has a Live offers strip; Explore/Search price
+sort now works (server `min_price_paise`); order history shows thumbnails; checkout totals come
+from the server preview; Notifications lists real notifications with pickup counter + instructions
+on ready-to-collect; My Profile / Payment History / Account Settings are now real screens (the
+profile rows previously pointed at the wrong screens); Help & Support can raise a real support
+ticket and lists the customer's tickets; `SlotPicker.tsx` deleted (dead code).
+
+✅ Verified 2026-12-06 (after the Phase 2 build session): backend pytest **121 passed**;
+`npm run build` passes for website, restaurant and admin; mobile `npx tsc --noEmit` clean;
+live 20-step smoke test passed (offer + coupon → cart → order → cancel → redemption released →
+ad campaign → admin approve → Sponsored on Home → reorder price-change diff). Verification fixes
+applied in this pass: (1) `Order.order_number` AttributeError on the READY transition (used
+`getattr` fallback to the order id); (2) ad packages never persisted outside app startup because
+`ensure_ad_packages` only flushed — it now commits, and is called from campaign creation and
+package update; (3) `campaign_events` counted nothing because stored types are singular
+("impression") while the output keys are plural — mapped explicitly; (4) coupon test registered
+a second customer with the first customer's email — test fixed; (5) profile test read
+`cust["email"]` but `/auth/register` returns `{"access_token", "user": {...}}` — test fixed to
+`cust["user"]["email"]`; (6) min-price test listed an unverified restaurant — test now approves it
+first via the admin verify endpoint; (7) type errors fixed: api-client `signUpload` kind union
+missing `"ad"`, `AdminCustomerDetail.orders` (`Order[]` vs base `number`) via `Omit`, admin detail
+page rendering the orders array directly (now `.length`), mobile `C.primary` → `C.primaryPurple`
+and a nullable price passed to `inr()`. Commit: Phase 2 work + these fixes (local only, not pushed).
+
 ## Milestones 5–9 — STILL TO DO
 - **M5 — Cart, pickup & order creation hardening:** server-side variant/add-on
   pricing, coupon endpoint + validation, cart API in the mobile app (currently

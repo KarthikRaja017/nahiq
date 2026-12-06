@@ -366,6 +366,10 @@ class Order(Base, TimestampMixin):
     # Phase 4 — coupon applied server-side (never trusted from the client).
     coupon_code = Column(String(50))
     discount_paise = Column(Integer, default=0, nullable=False)
+    # Phase 2 — offer applied (mutually exclusive with coupon_code) and
+    # who funded the discount (split in analytics + invoices, never mixed).
+    offer_id = Column(Integer, ForeignKey("offers.id", ondelete="SET NULL"))
+    discount_funding_source = Column(String(20), default="restaurant_funded", nullable=False)
     idempotency_key = Column(String(255), index=True)
     rejection_reason = Column(Text)
     cancellation_reason = Column(Text)
@@ -632,6 +636,14 @@ class Coupon(Base, TimestampMixin):
     # Phase 1 — who funds the offer: the restaurant, or NahiQ.
     funding_source = Column(String(20), default="restaurant_funded", nullable=False)
     image_url = Column(String(500))
+    # Phase 2 — rules enforced server-side in services/coupons.py.
+    max_discount_paise = Column(Integer)  # cap on the discount (None = no cap)
+    first_order_only = Column(Boolean, default=False, nullable=False)
+    per_customer_limit = Column(Integer)  # max redemptions per customer (None = unlimited)
+    product_ids = Column(Text)  # JSON array of menu_item ids (empty = all)
+    category_ids = Column(Text)  # JSON array of menu_category ids
+    outlet_ids = Column(Text)  # JSON array of restaurant_outlet ids
+    zone_ids = Column(Text)  # JSON array of zone ids (uuid strings)
     created_by = Column(Integer, ForeignKey("users.id"))
     __table_args__ = (UniqueConstraint("code", "restaurant_id", name="uq_coupons_code_restaurant"),)
 
@@ -858,3 +870,115 @@ class ImageAsset(Base, TimestampMixin):
     alt_text = Column(String(255))
     sort_order = Column(Integer, default=0, nullable=False)
     is_public = Column(Boolean, default=True, nullable=False)
+
+
+# ---------- Phase 2 (Growth) — db/migrations/013_phase2_growth.sql ----------
+
+class Offer(Base, TimestampMixin):
+    """Restaurant or NahiQ-funded offer. discount_type:
+    percent (% of eligible subtotal) | fixed (paise off) |
+    bogo (buy buy_quantity, get free_quantity cheapest eligible free) |
+    free_item (one free_item_id free). product/category/outlet/zone
+    lists are JSON arrays; empty/null = no restriction. A platform offer
+    has restaurant_id NULL and funding_source nahiq_funded (Super Admin
+    only) — it appears to customers as a NahiQ promotion."""
+    __tablename__ = "offers"
+    id = Column(Integer, primary_key=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), index=True)
+    name = Column(String(255), nullable=False)
+    description = Column(Text)
+    discount_type = Column(String(20), nullable=False)  # percent|fixed|bogo|free_item
+    discount_value = Column(Integer, default=0, nullable=False)
+    min_order_paise = Column(Integer, default=0, nullable=False)
+    max_discount_paise = Column(Integer)
+    buy_quantity = Column(Integer)
+    free_quantity = Column(Integer)
+    free_item_id = Column(Integer, ForeignKey("menu_items.id", ondelete="SET NULL"))
+    product_ids = Column(Text)  # JSON array
+    category_ids = Column(Text)  # JSON array
+    outlet_ids = Column(Text)  # JSON array
+    zone_ids = Column(Text)  # JSON array (uuid strings)
+    customer_eligibility = Column(String(20), default="all", nullable=False)  # all|first_order|returning
+    valid_from = Column(DateTime)
+    valid_until = Column(DateTime)
+    funding_source = Column(String(20), default="restaurant_funded", nullable=False)
+    image_url = Column(String(500))
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_by = Column(Integer, ForeignKey("users.id"))
+
+
+class CouponRedemption(Base, TimestampMixin):
+    """Ledger row for every coupon/offer actually applied to an order.
+    status=applied while the order is live; released when the order is
+    cancelled/rejected or its payment fails (used_count decremented at
+    the same time). funding_source is copied per row — reports sum
+    restaurant-funded and NahiQ-funded separately, never mixed."""
+    __tablename__ = "coupon_redemptions"
+    id = Column(Integer, primary_key=True)
+    coupon_id = Column(Integer, ForeignKey("coupons.id", ondelete="SET NULL"))
+    offer_id = Column(Integer, ForeignKey("offers.id", ondelete="SET NULL"))
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="SET NULL"))
+    discount_paise = Column(Integer, default=0, nullable=False)
+    funding_source = Column(String(20), default="restaurant_funded", nullable=False)
+    status = Column(String(20), default="applied", nullable=False)  # applied|released
+    released_at = Column(DateTime)
+
+
+class AdPackage(Base, TimestampMixin):
+    """Advertising package — data, never hardcoded in UI logic.
+    code: local_boost|featured|popular_choice|zone_sponsor|monthly_spotlight."""
+    __tablename__ = "ad_packages"
+    id = Column(Integer, primary_key=True)
+    code = Column(String(50), unique=True, nullable=False)
+    name = Column(String(255), nullable=False)
+    description = Column(Text)
+    price_paise = Column(Integer, default=0, nullable=False)
+    duration_days = Column(Integer, default=7, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+
+class AdCampaign(Base, TimestampMixin):
+    """A restaurant's ad campaign. Status flow:
+    draft -> pending_approval -> approved -> active (live, within dates)
+    -> expired; rejected (with reason) and cancelled are terminal.
+    payment_status=demo while no live gateway is configured — the demo
+    path is labelled as such everywhere it surfaces."""
+    __tablename__ = "ad_campaigns"
+    id = Column(Integer, primary_key=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    package_id = Column(Integer, ForeignKey("ad_packages.id", ondelete="SET NULL"))
+    package_code = Column(String(50), nullable=False)
+    outlet_id = Column(Integer, ForeignKey("restaurant_outlets.id", ondelete="SET NULL"))
+    zone_id = Column(String(36), ForeignKey("zones.id", ondelete="SET NULL"))
+    starts_at = Column(DateTime)
+    ends_at = Column(DateTime)
+    creative_url = Column(String(500))
+    creative_storage_path = Column(String(500))
+    status = Column(String(20), default="draft", nullable=False)
+    review_reason = Column(Text)
+    reviewed_by = Column(Integer, ForeignKey("users.id"))
+    reviewed_at = Column(DateTime)
+    payment_status = Column(String(20), default="demo", nullable=False)  # demo|paid|failed|unpaid
+    payment_reference = Column(String(255))
+    created_by = Column(Integer, ForeignKey("users.id"))
+
+
+class AdEvent(Base, TimestampMixin):
+    """Real performance event recorded from the mobile app
+    (impression|click|menu_visit) — never fabricated numbers."""
+    __tablename__ = "ad_events"
+    id = Column(Integer, primary_key=True)
+    campaign_id = Column(Integer, ForeignKey("ad_campaigns.id", ondelete="CASCADE"), nullable=False, index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False)
+    event_type = Column(String(20), nullable=False)  # impression|click|menu_visit
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class CustomerFavouriteItem(Base, TimestampMixin):
+    __tablename__ = "customer_favourite_items"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    menu_item_id = Column(Integer, ForeignKey("menu_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    __table_args__ = (UniqueConstraint("user_id", "menu_item_id", name="uq_fav_items_user_item"),)

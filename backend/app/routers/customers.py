@@ -195,6 +195,103 @@ def remove_favourite(rid: int, user: User = Depends(get_current_user),
     return {"removed": True, "restaurant_id": rid}
 
 
+# ---------- Favourite items (Phase 2) ----------
+
+@router.get("/customers/me/favourite-items")
+def list_favourite_items(user: User = Depends(get_current_user),
+                         db: Session = Depends(get_db)):
+    from app.models import CustomerFavouriteItem
+    out = []
+    for fav in db.query(CustomerFavouriteItem).filter_by(user_id=user.id).all():
+        item = db.get(MenuItem, fav.menu_item_id)
+        if not item or item.deleted_at:
+            continue
+        rest = db.get(Restaurant, item.restaurant_id)
+        out.append({"menu_item_id": item.id, "name": item.name,
+                    "description": item.description,
+                    "price_paise": item.price_paise, "is_veg": item.is_veg,
+                    "is_available": item.is_available,
+                    "image_url": item.image_url,
+                    "restaurant_id": item.restaurant_id,
+                    "restaurant_name": rest.name if rest else None})
+    return out
+
+
+@router.post("/customers/me/favourite-items", status_code=201)
+def add_favourite_item(data: dict, user: User = Depends(get_current_user),
+                       db: Session = Depends(get_db)):
+    from app.models import CustomerFavouriteItem
+    from app.schemas import FavouriteItemIn
+    parsed = FavouriteItemIn(**data)
+    item = db.get(MenuItem, parsed.menu_item_id)
+    if not item or item.deleted_at:
+        raise HTTPException(status_code=404, detail="Menu item not found")
+    existing = (db.query(CustomerFavouriteItem)
+                .filter_by(user_id=user.id, menu_item_id=parsed.menu_item_id).first())
+    if existing:
+        return {"favourited": True, "menu_item_id": parsed.menu_item_id}
+    db.add(CustomerFavouriteItem(user_id=user.id, menu_item_id=parsed.menu_item_id))
+    db.commit()
+    return {"favourited": True, "menu_item_id": parsed.menu_item_id}
+
+
+@router.delete("/customers/me/favourite-items/{mid}")
+def remove_favourite_item(mid: int, user: User = Depends(get_current_user),
+                          db: Session = Depends(get_db)):
+    from app.models import CustomerFavouriteItem
+    fav = (db.query(CustomerFavouriteItem)
+           .filter_by(user_id=user.id, menu_item_id=mid).first())
+    if not fav:
+        raise HTTPException(status_code=404, detail="Favourite item not found")
+    db.delete(fav)
+    db.commit()
+    return {"removed": True, "menu_item_id": mid}
+
+
+# ---------- My profile (Phase 2) ----------
+
+@router.get("/customers/me/profile")
+def get_my_profile(user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    profile = db.query(CustomerProfile).filter_by(user_id=user.id).first()
+    return {"user_id": user.id, "email": user.email, "phone": user.phone,
+            "full_name": user.full_name, "role": user.role,
+            "display_name": profile.display_name if profile else None,
+            "avatar_url": profile.avatar_url if profile else None,
+            "dietary_preference": profile.dietary_preference if profile else None,
+            "date_of_birth": profile.date_of_birth.isoformat() if profile and profile.date_of_birth else None}
+
+
+@router.patch("/customers/me/profile")
+def update_my_profile(data: dict, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
+    from app.schemas import CustomerProfileIn
+    parsed = CustomerProfileIn(**data)
+    profile = db.query(CustomerProfile).filter_by(user_id=user.id).first()
+    if not profile:
+        profile = CustomerProfile(user_id=user.id)
+        db.add(profile)
+    if parsed.display_name is not None:
+        profile.display_name = parsed.display_name
+        user.full_name = parsed.display_name
+    if parsed.avatar_url is not None:
+        profile.avatar_url = parsed.avatar_url
+    if parsed.dietary_preference is not None:
+        if parsed.dietary_preference not in ("veg", "non_veg", "vegan", "jain"):
+            raise HTTPException(status_code=400,
+                                detail="dietary_preference must be veg, non_veg, vegan or jain")
+        profile.dietary_preference = parsed.dietary_preference
+    if parsed.date_of_birth is not None:
+        profile.date_of_birth = parsed.date_of_birth
+    db.commit()
+    db.refresh(profile)
+    return {"user_id": user.id, "email": user.email, "phone": user.phone,
+            "full_name": user.full_name,
+            "display_name": profile.display_name, "avatar_url": profile.avatar_url,
+            "dietary_preference": profile.dietary_preference,
+            "date_of_birth": profile.date_of_birth.isoformat() if profile.date_of_birth else None}
+
+
 # ---------- Account deletion ----------
 
 @router.delete("/customers/me")

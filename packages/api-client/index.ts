@@ -119,6 +119,8 @@ export interface Restaurant {
   logo_url?: string | null; cover_url?: string | null;
   /** Phase 1 — active sponsored listing (labelled "Sponsored" in the app). */
   sponsored?: boolean;
+  /** Phase 2 — cheapest available dish (paise); drives the price sort. */
+  min_price_paise?: number | null;
   /** Pure-veg restaurant (server serialises it; drives the veg filter). */
   is_veg?: boolean;
 }
@@ -169,6 +171,7 @@ export interface OrderItem {
   quantity: number;
   unit_price_paise: number;
   line_total_paise?: number;
+  image_url?: string | null;
   customisations?: Record<string, unknown> | null;
   customisation_snapshots?: { group_name: string; option_name?: string | null; extra_price_paise: number; quantity: number }[];
 }
@@ -177,6 +180,7 @@ export interface Order {
   user_id?: number;
   status: OrderStatus; payment_status: PaymentStatus; payment_method?: string | null;
   subtotal_paise?: number; discount_paise?: number; coupon_code?: string | null;
+  offer_id?: number | null; discount_funding_source?: string | null;
   gst_paise?: number; total_paise: number; pickup_slot_id?: string | null; pickup_otp?: string | null;
   pickup_mode?: "quick" | "scheduled"; scheduled_pickup_at?: string | null;
   items?: OrderItem[];
@@ -229,10 +233,110 @@ export interface Coupon {
   discount_value: number; min_order_paise: number; max_uses?: number | null; used_count: number;
   valid_from?: string | null; valid_until?: string | null; is_active: boolean;
   funding_source?: "restaurant_funded" | "nahiq_funded" | null; image_url?: string | null;
+  /** Phase 2 rules (enforced server-side). */
+  max_discount_paise?: number | null; first_order_only?: boolean;
+  per_customer_limit?: number | null;
+  product_ids?: string[]; category_ids?: string[]; outlet_ids?: string[]; zone_ids?: string[];
 }
 export interface CouponValidation {
   valid: boolean; code: string; restaurant_id?: number | null;
   discount_type: "percent" | "flat"; discount_value: number; discount_paise: number; min_order_paise: number;
+  funding_source?: "restaurant_funded" | "nahiq_funded" | null;
+  max_discount_paise?: number | null;
+}
+/** Phase 2 — offer (% / fixed / BOGO / free-item). */
+export interface Offer {
+  id: number; restaurant_id?: number | null; name: string; description?: string | null;
+  discount_type: "percent" | "fixed" | "bogo" | "free_item";
+  discount_value: number; min_order_paise: number; max_discount_paise?: number | null;
+  buy_quantity?: number | null; free_quantity?: number | null; free_item_id?: number | null;
+  product_ids?: string[]; category_ids?: string[]; outlet_ids?: string[]; zone_ids?: string[];
+  customer_eligibility: "all" | "first_order" | "returning";
+  valid_from?: string | null; valid_until?: string | null;
+  funding_source?: "restaurant_funded" | "nahiq_funded" | null; image_url?: string | null;
+  is_active: boolean; status: "active" | "scheduled" | "expired";
+}
+/** Phase 2 — advertising. Packages are data, never UI constants. */
+export interface AdPackage {
+  id: number; code: "local_boost" | "featured" | "popular_choice" | "zone_sponsor" | "monthly_spotlight" | string;
+  name: string; description?: string | null; price_paise: number; duration_days: number; is_active: boolean;
+}
+export interface AdCampaign {
+  id: number; restaurant_id: number; package_id?: number | null; package_code: string;
+  package_name: string; package_price_paise?: number | null;
+  outlet_id?: number | null; zone_id?: string | null;
+  starts_at?: string | null; ends_at?: string | null; creative_url?: string | null;
+  status: "draft" | "pending_approval" | "approved" | "rejected" | "active" | "paused" | "expired" | "cancelled";
+  review_reason?: string | null; reviewed_by?: number | null; reviewed_at?: string | null;
+  payment_status: "demo" | "paid" | "failed" | "unpaid"; payment_reference?: string | null;
+  is_live: boolean; impressions: number; clicks: number; menu_visits: number;
+  created_at?: string | null;
+}
+export interface GrowthAnalytics {
+  restaurant_id: number; total_orders: number; customers: number;
+  repeat_customers: number; repeat_rate: number;
+  prep_time_trend: { date: string; avg_prep_minutes: number }[];
+  zone_performance: { zone_id: string; zone_name: string; orders: number; revenue_paise: number }[];
+  discount_funding: {
+    restaurant_funded_paise: number; nahiq_funded_paise: number;
+    restaurant_funded_count: number; nahiq_funded_count: number;
+    total_discount_paise: number; total_redemptions: number;
+  };
+  campaigns: {
+    total_offers: number; active_coupons: number; total_redemptions: number;
+    orders_generated: number; total_discount_funded_paise: number;
+    campaign_revenue_paise: number; conversion_rate: number;
+    by_campaign: { id: number; name: string; type: "offer" | "coupon"; redemptions: number; discount_paise: number; funding_source: string }[];
+  };
+  ads: { id: number; package_code: string; status: string; is_live: boolean; impressions: number; clicks: number; menu_visits: number }[];
+}
+export interface OrderPreview {
+  subtotal_paise: number; discount_paise: number; gst_paise: number;
+  gst_rate: number; total_paise: number; funding_source: string;
+  applied?: { type: "coupon" | "offer"; code?: string; name?: string } | null;
+}
+export interface ReorderLine {
+  menu_item_id: number; name: string; image_url?: string | null;
+  status: "available" | "changed" | "unavailable"; quantity: number;
+  old_unit_price_paise: number; current_unit_price_paise?: number | null;
+  changes: string[];
+}
+export interface ReorderPreview {
+  order_id: number; restaurant_id: number; lines: ReorderLine[];
+  all_available: boolean; has_changes: boolean;
+  new_subtotal_paise: number; new_gst_paise: number; new_total_paise: number;
+  gst_rate: number;
+  reorder_items: { menu_item_id: number; quantity: number }[];
+}
+export interface FavouriteItem {
+  menu_item_id: number; name: string; description?: string | null;
+  price_paise: number; is_veg: boolean; is_available: boolean;
+  image_url?: string | null; restaurant_id: number; restaurant_name?: string | null;
+}
+export interface CustomerProfile {
+  user_id: number; email: string; phone?: string | null; full_name?: string | null;
+  display_name?: string | null; avatar_url?: string | null;
+  dietary_preference?: string | null; date_of_birth?: string | null;
+}
+export interface AdminCustomer {
+  id: number; email: string; phone?: string | null; full_name?: string | null;
+  is_active: boolean; orders: number; total_spend_paise: number; last_order_at?: string | null;
+  redemptions: number;
+}
+export interface AdminCustomerDetail extends Omit<AdminCustomer, "orders" | "redemptions"> {
+  orders: Order[]; favourite_restaurants: { restaurant_id: number; name: string; image_url?: string | null }[];
+  favourite_items: FavouriteItem[]; redemptions: Record<string, unknown>[];
+  reviews: ReviewOut[]; complaints: Record<string, unknown>[];
+}
+export interface RefundRow {
+  id: number; order_id: number; restaurant_id?: number | null; amount_paise: number;
+  reason?: string | null; status: string; initiated_by?: number | null;
+  provider_refund_id?: string | null; created_at?: string | null;
+}
+export interface PlatformPromotions {
+  platform_coupons: Record<string, unknown>[];
+  platform_offers: Record<string, unknown>[];
+  funding_split: GrowthAnalytics["discount_funding"];
 }
 export interface CartResponse {
   id?: number | null; user_id: number; restaurant_id?: number | null; status: string;
@@ -546,7 +650,7 @@ export function createClient(opts: ClientOptions = {}) {
     renewFssai: (id: string | number, payload: { fssai_valid_until: string; fssai_document_url?: string; fssai_license_number?: string }) =>
       req<ScopedRestaurant>(`/restaurants/${id}/fssai`, { method: "PATCH", body: JSON.stringify(payload) }),
     /** Signed upload: {signed_url, path, public_url} or 503 when unconfigured. */
-    signUpload: (payload: { restaurant_id: number; kind: "menu" | "logo" | "cover" | "fssai" | "gallery" | "product" | "variant" | "addon" | "banner" | "offer" | "cuisine" | "zone"; filename: string; content_type: string; size_bytes: number }) =>
+    signUpload: (payload: { restaurant_id: number; kind: "menu" | "logo" | "cover" | "fssai" | "gallery" | "product" | "variant" | "addon" | "banner" | "offer" | "ad" | "cuisine" | "zone"; filename: string; content_type: string; size_bytes: number }) =>
       req<{ signed_url: string; path: string; public_url: string; bucket: string }>("/uploads/sign", { method: "POST", body: JSON.stringify(payload) }),
     adminOverview: () => req<AdminOverview>("/admin/overview"),
     adminAuditLogs: () => req<Record<string, unknown>[]>("/admin/audit-logs"),
@@ -575,12 +679,83 @@ export function createClient(opts: ClientOptions = {}) {
     createAddon: (menuItemId: number | string, payload: { name: string; price_paise?: number; is_available?: boolean }) =>
       req<ItemAddon>(`/menu-items/${menuItemId}/addons`, { method: "POST", body: JSON.stringify(payload) }),
     deleteAddon: (id: number | string) => req<{ deleted: boolean }>(`/addons/${id}`, { method: "DELETE" }),
-    validateCoupon: (payload: { code: string; restaurant_id?: number | string; subtotal_paise: number }) =>
+    validateCoupon: (payload: { code: string; restaurant_id?: number | string; subtotal_paise: number; items?: { menu_item_id: number | string; unit_price_paise?: number; quantity?: number; category_id?: number | string }[]; outlet_id?: number; zone_ids?: string[] }) =>
       req<CouponValidation>("/coupons/validate", { method: "POST", body: JSON.stringify(payload) }),
     listCoupons: (restaurantId?: number | string) =>
       req<Coupon[]>(`/coupons${restaurantId ? `?restaurant_id=${restaurantId}` : ""}`),
-    createCoupon: (payload: { code: string; restaurant_id?: number; discount_type: "percent" | "flat"; discount_value: number; min_order_paise?: number; max_uses?: number; valid_from?: string; valid_until?: string; funding_source?: "restaurant_funded" | "nahiq_funded"; image_url?: string }) =>
+    createCoupon: (payload: { code: string; restaurant_id?: number; discount_type: "percent" | "flat"; discount_value: number; min_order_paise?: number; max_uses?: number; valid_from?: string; valid_until?: string; funding_source?: "restaurant_funded" | "nahiq_funded"; image_url?: string; max_discount_paise?: number; first_order_only?: boolean; per_customer_limit?: number; product_ids?: number[]; category_ids?: number[]; outlet_ids?: number[]; zone_ids?: string[] }) =>
       req<Coupon>("/coupons", { method: "POST", body: JSON.stringify(payload) }),
+    updateCoupon: (id: number | string, payload: Partial<{ is_active: boolean; valid_until: string; max_uses: number; max_discount_paise: number; first_order_only: boolean; per_customer_limit: number; product_ids: number[]; category_ids: number[]; outlet_ids: number[]; zone_ids: string[] }>) =>
+      req<Coupon>(`/coupons/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+    deleteCoupon: (id: number | string) =>
+      req<{ deactivated: boolean }>(`/coupons/${id}`, { method: "DELETE" }),
+    // ---- Phase 2: offers ----
+    listOffers: (restaurantId?: number | string) =>
+      req<Offer[]>(`/offers${restaurantId ? `?restaurant_id=${restaurantId}` : ""}`),
+    activeOffers: (restaurantId: number | string) =>
+      req<Offer[]>(`/offers/active?restaurant_id=${restaurantId}`),
+    createOffer: (payload: Record<string, unknown>) =>
+      req<Offer>("/offers", { method: "POST", body: JSON.stringify(payload) }),
+    updateOffer: (id: number | string, payload: Record<string, unknown>) =>
+      req<Offer>(`/offers/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+    deleteOffer: (id: number | string) =>
+      req<{ deactivated: boolean }>(`/offers/${id}`, { method: "DELETE" }),
+    validateOffer: (payload: { offer_id: number; restaurant_id?: number | string; subtotal_paise: number; items?: Record<string, unknown>[]; outlet_id?: number; zone_ids?: string[] }) =>
+      req<{ valid: boolean; offer_id: number; name: string; discount_type: string; discount_paise: number; funding_source: string; min_order_paise: number }>("/offers/validate", { method: "POST", body: JSON.stringify(payload) }),
+    // ---- Phase 2: advertising ----
+    listAdPackages: () => req<AdPackage[]>("/advertising/packages"),
+    updateAdPackage: (code: string, payload: Partial<AdPackage>) =>
+      req<AdPackage>(`/advertising/packages/${code}`, { method: "PATCH", body: JSON.stringify(payload) }),
+    listAdCampaigns: (restaurantId?: number | string) =>
+      req<AdCampaign[]>(`/advertising/campaigns${restaurantId ? `?restaurant_id=${restaurantId}` : ""}`),
+    createAdCampaign: (payload: { restaurant_id: number; package_code: string; outlet_id?: number; zone_id?: string; starts_at?: string; creative_url?: string; creative_storage_path?: string; demo_payment?: boolean }) =>
+      req<AdCampaign>("/advertising/campaigns", { method: "POST", body: JSON.stringify(payload) }),
+    getAdCampaign: (id: number | string) => req<AdCampaign>(`/advertising/campaigns/${id}`),
+    cancelAdCampaign: (id: number | string) =>
+      req<AdCampaign>(`/advertising/campaigns/${id}/cancel`, { method: "POST" }),
+    recordAdEvent: (campaign_id: number, event_type: "impression" | "click" | "menu_visit") =>
+      req<{ recorded: boolean }>("/advertising/events", { method: "POST", body: JSON.stringify({ campaign_id, event_type }) }),
+    liveAdCampaignForRestaurant: (restaurantId: number | string) =>
+      req<{ campaign_id: number | null; restaurant_id: number; package_code?: string }>(`/advertising/restaurants/${restaurantId}/live`),
+    adminListAds: (status?: string) =>
+      req<AdCampaign[]>(`/admin/ads${status ? `?status=${status}` : ""}`),
+    reviewAdCampaign: (id: number | string, approved: boolean, reason?: string) =>
+      req<AdCampaign>(`/admin/ads/${id}/review`, { method: "POST", body: JSON.stringify({ approved, reason }) }),
+    // ---- Phase 2: order preview + reorder ----
+    previewOrder: (payload: { restaurant_id: number; items: { menu_item_id: number | string; quantity: number; customisations?: unknown; variant_id?: number; addon_ids?: number[] }[]; coupon_code?: string; offer_id?: number; outlet_id?: number }) =>
+      req<OrderPreview>("/orders/preview", { method: "POST", body: JSON.stringify(payload) }),
+    reorderPreview: (orderId: number | string) =>
+      req<ReorderPreview>(`/orders/${orderId}/reorder-preview`),
+    // ---- Phase 2: favourite items / profile ----
+    listMyFavouriteItems: () => req<FavouriteItem[]>("/customers/me/favourite-items"),
+    addMyFavouriteItem: (menu_item_id: number | string) =>
+      req<{ favourited: boolean }>("/customers/me/favourite-items", { method: "POST", body: JSON.stringify({ menu_item_id }) }),
+    removeMyFavouriteItem: (menu_item_id: number | string) =>
+      req<{ removed: boolean }>(`/customers/me/favourite-items/${menu_item_id}`, { method: "DELETE" }),
+    getMyProfile: () => req<CustomerProfile>("/customers/me/profile"),
+    updateMyProfile: (payload: Partial<CustomerProfile>) =>
+      req<CustomerProfile>("/customers/me/profile", { method: "PATCH", body: JSON.stringify(payload) }),
+    // ---- Phase 2: growth analytics / admin ----
+    growthAnalytics: (restaurantId: number | string, params: Record<string, string> = {}) => {
+      const q = new URLSearchParams(params).toString();
+      return req<GrowthAnalytics>(`/analytics/restaurant/${restaurantId}/growth${q ? `?${q}` : ""}`);
+    },
+    getAnalyticsCsv: (restaurantId: number | string) =>
+      getInvoiceHtml(`/analytics/restaurant/${restaurantId}/export.csv`),
+    listPlatformPromotions: () => req<PlatformPromotions>("/admin/promotions"),
+    createPlatformCoupon: (payload: Record<string, unknown>) =>
+      req<Coupon>("/admin/promotions/coupon", { method: "POST", body: JSON.stringify(payload) }),
+    createPlatformOffer: (payload: Record<string, unknown>) =>
+      req<Offer>("/admin/promotions/offer", { method: "POST", body: JSON.stringify(payload) }),
+    listAdminCustomers: () => req<AdminCustomer[]>("/admin/customers"),
+    getAdminCustomer: (id: number | string) => req<AdminCustomerDetail>(`/admin/customers/${id}`),
+    listAdminRefunds: () => req<RefundRow[]>("/admin/refunds"),
+    createRefund: (payload: { order_id: number; amount_paise?: number; reason?: string }) =>
+      req<{ id: number; order_id: number; amount_paise: number; status: string; detail?: string }>(`/refunds`, { method: "POST", body: JSON.stringify(payload) }),
+    listMyNotifications: () => req<{ id: number; title: string; body?: string | null; type: string; reference_id?: number | null; is_read: boolean; created_at?: string | null }[]>("/notifications/mine"),
+    createSupportTicket: (payload: { subject: string; message: string; category?: string; restaurant_id?: number; order_id?: number }) =>
+      req<{ id: number; subject: string; message: string; category: string; status: string; created_at?: string | null }>("/support/tickets", { method: "POST", body: JSON.stringify(payload) }),
+    listMyTickets: () => req<{ id: number; subject: string; message: string; category: string; status: string; created_at?: string | null }[]>("/support/tickets"),
     getMyCart: () => req<CartResponse>("/carts/me"),
     syncMyCart: (payload: { restaurant_id: number | string; items?: { menu_item_id: number | string; quantity: number; customisations?: unknown; variant_id?: number; addon_ids?: number[] }[] }) =>
       req<CartResponse>("/carts/me", { method: "POST", body: JSON.stringify(payload) }),

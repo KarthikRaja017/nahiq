@@ -88,6 +88,8 @@ def order_out(o, pickup_otp=None, item_customisations=None):
          "payment_method": o.payment_method, "subtotal_paise": o.subtotal_paise,
          "discount_paise": getattr(o, "discount_paise", 0) or 0,
          "coupon_code": getattr(o, "coupon_code", None),
+         "offer_id": getattr(o, "offer_id", None),
+         "discount_funding_source": getattr(o, "discount_funding_source", "restaurant_funded"),
          "gst_paise": o.gst_paise, "total_paise": o.total_paise,
          "idempotency_key": o.idempotency_key,
          "rejection_reason": o.rejection_reason, "cancellation_reason": o.cancellation_reason,

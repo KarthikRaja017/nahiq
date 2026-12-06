@@ -21,7 +21,8 @@ from app.services import customisation as customisation_engine
 from app.services import pickup_service
 from app.services import ready_time
 from app.services.compliance import fssai_expired
-from app.services.coupons import validate_coupon
+from app.services.coupons import record_redemption, release_redemption, validate_coupon
+from app.services.offers import validate_offer
 
 # Real state machine — anything not listed is rejected with 422.
 TRANSITIONS = {
@@ -163,6 +164,128 @@ def _merge_customisations(item_in) -> dict | None:
     return merged or None
 
 
+def price_lines(db: Session, restaurant_id: int, raw_items: list[dict]):
+    """Price order lines server-side (menu price + variant/add-on deltas +
+    customisation-group deltas). Returns (lines, subtotal, max_prep) where
+    each line is (item, raw, unit_price, line_total, normalised, snapshots).
+    Shared by order creation and the totals preview endpoint."""
+    subtotal = 0
+    lines = []
+    max_prep = 0
+    for raw in raw_items:
+        item = db.get(MenuItem, raw["menu_item_id"])
+        if not item or item.restaurant_id != restaurant_id or item.deleted_at:
+            raise HTTPException(status_code=400, detail=f"Menu item {raw['menu_item_id']} not available for this restaurant")
+        if not item.is_available:
+            raise HTTPException(status_code=400, detail=f"Menu item {item.name} is unavailable")
+        delta, normalised = price_customisations(db, item, raw.get("customisations"))
+        group_delta, snapshots = customisation_engine.validate_and_price(
+            db, item.id, item.name, raw.get("customisations"))
+        delta += group_delta
+        unit_price = item.price_paise + delta
+        line_total = unit_price * raw["quantity"]
+        subtotal += line_total
+        max_prep = max(max_prep, item.prep_time_minutes or 0)
+        lines.append((item, raw, unit_price, line_total, normalised, snapshots))
+    return lines, subtotal, max_prep
+
+
+def preview_totals(db: Session, user, restaurant_id: int, raw_items: list[dict],
+                   coupon_code: str | None = None, offer_id: int | None = None,
+                   outlet_id: int | None = None) -> dict:
+    """Server totals for checkout display — subtotal, discount, GST (at
+    the server's GST rate, never a client-side constant) and total.
+    Creates nothing. Raises 400 on an invalid coupon/offer or items."""
+    if coupon_code and offer_id:
+        raise HTTPException(status_code=400,
+                            detail="A coupon and an offer cannot be combined on one order")
+    lines, subtotal, _ = price_lines(db, restaurant_id, raw_items)
+    priced = [{"menu_item_id": item.id, "category_id": item.category_id,
+               "unit_price_paise": unit_price, "quantity": raw["quantity"]}
+              for item, raw, unit_price, _lt, _n, _s in lines]
+    discount = 0
+    funding_source = "restaurant_funded"
+    applied = None
+    if coupon_code:
+        coupon, discount = validate_coupon(db, coupon_code, restaurant_id, subtotal,
+                                           user_id=user.id if user else None,
+                                           items=priced, outlet_id=outlet_id)
+        funding_source = coupon.funding_source or "restaurant_funded"
+        applied = {"type": "coupon", "code": coupon.code}
+    elif offer_id:
+        offer, discount = validate_offer(db, offer_id, restaurant_id, priced, subtotal,
+                                         user_id=user.id if user else None,
+                                         outlet_id=outlet_id)
+        funding_source = offer.funding_source or "restaurant_funded"
+        applied = {"type": "offer", "name": offer.name}
+    discounted_subtotal = subtotal - discount
+    gst = round(discounted_subtotal * settings.GST_RATE)
+    return {"subtotal_paise": subtotal, "discount_paise": discount,
+            "gst_paise": gst, "gst_rate": settings.GST_RATE,
+            "total_paise": discounted_subtotal + gst,
+            "funding_source": funding_source, "applied": applied}
+
+
+def reorder_preview(db: Session, user, order: Order) -> dict:
+    """One-tap reorder, re-checked against TODAY's menu: availability,
+    current prices and customisation options. Returns per-line diffs so
+    the app can show exactly what changed before the customer confirms."""
+    lines = []
+    for oi in order.items:
+        item = db.get(MenuItem, oi.menu_item_id) if oi.menu_item_id else None
+        changes: list[str] = []
+        if not item or item.deleted_at:
+            lines.append({"menu_item_id": oi.menu_item_id, "name": oi.item_name_snapshot,
+                          "status": "unavailable", "quantity": oi.quantity,
+                          "old_unit_price_paise": oi.unit_price_paise,
+                          "current_unit_price_paise": None, "changes": ["Item is no longer on the menu"]})
+            continue
+        if not item.is_available:
+            changes.append("Item is currently unavailable")
+        current_price = item.price_paise
+        if current_price != oi.unit_price_paise:
+            changes.append(f"Price changed: ₹{oi.unit_price_paise / 100:.0f} → ₹{current_price / 100:.0f}")
+        # Customisation options that no longer exist / are unavailable.
+        if oi.customisations:
+            try:
+                saved = json.loads(oi.customisations)
+            except ValueError:
+                saved = {}
+            if isinstance(saved, dict) and saved.get("groups"):
+                from app.services.customisation import groups_for_product
+                current_groups = {g["id"]: g for g in groups_for_product(db, item.id)}
+                for gid, sel in (saved.get("groups") or {}).items():
+                    grp = current_groups.get(gid)
+                    if not grp:
+                        changes.append(f"Customisation '{gid}' is no longer offered")
+                        continue
+                    opts = {o["id"]: o for o in grp["options"]}
+                    chosen = sel if isinstance(sel, list) else ([sel] if sel else [])
+                    for oid in chosen:
+                        if isinstance(oid, str) and oid not in opts:
+                            changes.append(f"Option in '{grp['name']}' is no longer offered")
+                        elif isinstance(oid, str) and not opts[oid]["is_available"]:
+                            changes.append(f"Option '{opts[oid]['name']}' is currently unavailable")
+        status = "unavailable" if (not item.is_available) else ("changed" if changes else "available")
+        lines.append({"menu_item_id": item.id, "name": item.name,
+                      "image_url": item.image_url,
+                      "status": status, "quantity": oi.quantity,
+                      "old_unit_price_paise": oi.unit_price_paise,
+                      "current_unit_price_paise": current_price,
+                      "changes": changes})
+    available = [ln for ln in lines if ln["status"] != "unavailable"]
+    new_subtotal = sum((ln["current_unit_price_paise"] or 0) * ln["quantity"] for ln in available)
+    gst = round(new_subtotal * settings.GST_RATE)
+    return {"order_id": order.id, "restaurant_id": order.restaurant_id,
+            "lines": lines,
+            "all_available": all(ln["status"] == "available" for ln in lines),
+            "has_changes": any(ln["changes"] for ln in lines),
+            "new_subtotal_paise": new_subtotal, "new_gst_paise": gst,
+            "new_total_paise": new_subtotal + gst, "gst_rate": settings.GST_RATE,
+            "reorder_items": [{"menu_item_id": ln["menu_item_id"], "quantity": ln["quantity"]}
+                              for ln in available]}
+
+
 def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
     # Idempotency: same key + same user -> original order, no second charge/reservation.
     if idempotency_key:
@@ -200,31 +323,30 @@ def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
     # customisation-group deltas — never trusts client totals
     # (data.subtotal_paise / data.total_paise / per-item unit_price_paise
     # are ignored entirely).
-    subtotal = 0
-    lines = []
-    max_prep = 0
-    for raw in raw_items:
-        item = db.get(MenuItem, raw["menu_item_id"])
-        if not item or item.restaurant_id != restaurant_id or item.deleted_at:
-            raise HTTPException(status_code=400, detail=f"Menu item {raw['menu_item_id']} not available for this restaurant")
-        if not item.is_available:
-            raise HTTPException(status_code=400, detail=f"Menu item {item.name} is unavailable")
-        delta, normalised = price_customisations(db, item, raw.get("customisations"))
-        # Phase 1 customisation groups: validated + priced server-side.
-        group_delta, snapshots = customisation_engine.validate_and_price(
-            db, item.id, item.name, raw.get("customisations"))
-        delta += group_delta
-        unit_price = item.price_paise + delta
-        line_total = unit_price * raw["quantity"]
-        subtotal += line_total
-        max_prep = max(max_prep, item.prep_time_minutes or 0)
-        lines.append((item, raw, unit_price, line_total, normalised, snapshots))
-    # Coupon (if any) is validated server-side against the computed subtotal.
+    lines, subtotal, max_prep = price_lines(db, restaurant_id, raw_items)
+    # One discount per order: a coupon and an offer can never combine.
+    coupon_code = (getattr(data, "coupon_code", None) or "").strip().upper() or None
+    offer_id = getattr(data, "offer_id", None)
+    if coupon_code and offer_id:
+        raise HTTPException(status_code=400,
+                            detail="A coupon and an offer cannot be combined on one order")
+    # Coupon / offer validated server-side against the computed subtotal.
     discount = 0
     coupon = None
-    coupon_code = (getattr(data, "coupon_code", None) or "").strip().upper() or None
+    offer = None
+    funding_source = "restaurant_funded"
+    priced = [{"menu_item_id": item.id, "category_id": item.category_id,
+               "unit_price_paise": unit_price, "quantity": raw["quantity"]}
+              for item, raw, unit_price, _lt, _n, _s in lines]
     if coupon_code:
-        coupon, discount = validate_coupon(db, coupon_code, restaurant_id, subtotal)
+        coupon, discount = validate_coupon(db, coupon_code, restaurant_id, subtotal,
+                                           user_id=user.id, items=priced,
+                                           outlet_id=data.outlet_id)
+        funding_source = coupon.funding_source or "restaurant_funded"
+    elif offer_id:
+        offer, discount = validate_offer(db, offer_id, restaurant_id, priced, subtotal,
+                                         user_id=user.id, outlet_id=data.outlet_id)
+        funding_source = offer.funding_source or "restaurant_funded"
     discounted_subtotal = subtotal - discount
     gst = round(discounted_subtotal * settings.GST_RATE)
     total = discounted_subtotal + gst
@@ -268,6 +390,8 @@ def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
                   status="PENDING_ACCEPTANCE", payment_status="PENDING",
                   payment_method=data.payment_method, subtotal_paise=subtotal,
                   discount_paise=discount, coupon_code=coupon_code,
+                  offer_id=offer.id if offer else None,
+                  discount_funding_source=funding_source,
                   gst_paise=gst, total_paise=total, idempotency_key=idempotency_key)
     db.add(order)
     db.flush()
@@ -282,10 +406,13 @@ def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
         # Snapshot rows are written per order line (names + prices frozen).
         if snapshots:
             customisation_engine.save_snapshots(db, oi.id, snapshots, raw["quantity"])
-    if coupon is not None:
-        # Increment inside the transaction: a later failure (e.g. slot full)
-        # rolls the whole order — and this increment — back.
-        coupon.used_count = (coupon.used_count or 0) + 1
+    if coupon is not None or offer is not None:
+        # Redemption ledger row + used_count increment, inside the
+        # transaction: a later failure (e.g. slot full) rolls the whole
+        # order — and this increment — back.
+        record_redemption(db, coupon=coupon, offer=offer, order=order,
+                          user_id=user.id, restaurant_id=restaurant_id,
+                          discount_paise=discount)
     # Raises 409 if the slot is full — whole transaction rolls back.
     # Quick Pickup has no slot to reserve.
     if data.pickup_slot_id:
@@ -323,6 +450,9 @@ def transition_status(db: Session, order: Order, new_status: str, user, reason: 
     _record_history(db, order, old, new_status, user.id, reason)
     if new_status in ("REJECTED", "CANCELLED"):
         pickup_service.release_slot(db, order.id)
+        # Release any coupon/offer redemption: the discount is freed and
+        # the coupon's used_count is decremented (idempotent).
+        release_redemption(db, order.id)
         for row in (db.query(ScheduledPickupReservation)
                     .filter_by(order_id=order.id, status="reserved").all()):
             row.status = "released"
@@ -333,6 +463,18 @@ def transition_status(db: Session, order: Order, new_status: str, user, reason: 
         if token:
             token.code = generate_otp()
             token.expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.PICKUP_TOKEN_TTL_MINUTES)
+        # Phase 2 — ready-to-collect notification: the mobile app shows the
+        # pickup counter + instructions from this record's reference_id.
+        from app.models import Notification as _Notification
+        if not db.query(_Notification).filter_by(
+                user_id=order.user_id, type="order_ready",
+                reference_id=order.id).first():
+            db.add(_Notification(
+                user_id=order.user_id, type="order_ready", reference_id=order.id,
+                title="Your order is ready to collect",
+                body=(f"Order #{getattr(order, 'order_number', None) or order.id} is ready. "
+                      "Collect it from the restaurant counter and show your "
+                      "pickup OTP or QR code.")))
     db.flush()
     db.refresh(order)
     return order

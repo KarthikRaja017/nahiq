@@ -1,23 +1,32 @@
 "use client";
 export const dynamic = "force-dynamic";
 import { useCallback, useEffect, useState } from "react";
-import { authedApi, errMsg, type PromotionAddon } from "@/lib/api";
+import { authedApi, errMsg, type AdCampaign, type AdPackage, type Zone } from "@/lib/api";
 import { restaurantId } from "@/lib/orders";
 import { inr } from "@/lib/format";
 import { Button, Card, Empty, ErrorBox, Input, Label, Select, Spinner, Table } from "@/components/ui";
+import UploadField from "@/components/UploadField";
 
 export default function AdvertisingPage() {
   const [rid, setRid] = useState("");
-  const [addons, setAddons] = useState<PromotionAddon[]>([]);
+  const [packages, setPackages] = useState<AdPackage[]>([]);
+  const [campaigns, setCampaigns] = useState<AdCampaign[]>([]);
+  const [zones, setZones] = useState<Zone[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ addon_type: "featured", duration_days: "7", price_paise: "0", sponsored_badge: false });
+  const [form, setForm] = useState({ package_code: "featured", zone_id: "", starts_at: "", creative_url: "" });
 
   const load = useCallback(async (id: string) => {
     setLoading(true);
-    try { setAddons(await authedApi().listPromotions(id)); setError(""); }
-    catch (e) { setError(errMsg(e)); } finally { setLoading(false); }
+    try {
+      const [pkgs, camps, zs] = await Promise.all([
+        authedApi().listAdPackages(),
+        authedApi().listAdCampaigns(id),
+        authedApi().listZones().catch(() => []),
+      ]);
+      setPackages(pkgs); setCampaigns(camps); setZones(zs); setError("");
+    } catch (e) { setError(errMsg(e)); } finally { setLoading(false); }
   }, []);
 
   useEffect(() => {
@@ -27,53 +36,83 @@ export default function AdvertisingPage() {
     void load(id);
   }, [load]);
 
-  async function request() {
-    if (!rid) return;
+  const selectedPackage = packages.find(p => p.code === form.package_code);
+
+  async function submit() {
+    if (!rid || !selectedPackage) return;
     setBusy(true);
     try {
-      await authedApi().requestPromotion(rid, {
-        addon_type: form.addon_type,
-        duration_days: parseInt(form.duration_days || "7", 10),
-        price_paise: Math.round(parseFloat(form.price_paise || "0") * 100),
-        sponsored_badge: form.addon_type === "sponsored" || form.sponsored_badge,
+      await authedApi().createAdCampaign({
+        restaurant_id: Number(rid),
+        package_code: form.package_code,
+        zone_id: form.package_code === "zone_sponsor" && form.zone_id ? form.zone_id : undefined,
+        starts_at: form.starts_at || undefined,
+        creative_url: form.creative_url || undefined,
+        demo_payment: true,
       });
+      setForm({ package_code: "featured", zone_id: "", starts_at: "", creative_url: "" });
       void load(rid);
     } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  }
+
+  async function cancel(id: number) {
+    try { await authedApi().cancelAdCampaign(id); void load(rid); }
+    catch (e) { setError(errMsg(e)); }
   }
 
   if (loading) return <Spinner />;
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-extrabold">Advertising</h1>
-      <p className="text-sm text-muted">Featured and sponsored listings put your restaurant at the top of Home and Explore, labelled “Sponsored” in the app. Requests are activated by NahiQ after review.</p>
+      <p className="text-sm text-muted">Featured and sponsored listings put your restaurant at the top of Home and Explore, labelled “Sponsored” in the app. Every campaign is reviewed by NahiQ before it goes live — nothing appears until an admin approves it. No ads ever appear in cart, checkout, payment or order-tracking screens.</p>
       {error && <ErrorBox message={error} onRetry={() => rid && void load(rid)} />}
+
+      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+        {packages.map(p => (
+          <Card key={p.code} className={`p-4 ${form.package_code === p.code ? "ring-2 ring-primary" : ""}`}>
+            <h2 className="font-extrabold">{p.name}</h2>
+            <p className="mt-1 text-sm text-muted">{p.description}</p>
+            <p className="mt-2 text-lg font-extrabold">{inr(p.price_paise)} <span className="text-sm font-semibold text-muted">/ {p.duration_days} days</span></p>
+            <Button variant={form.package_code === p.code ? "primary" : "outline"} className="mt-3" onClick={() => setForm({ ...form, package_code: p.code })}>Select</Button>
+          </Card>
+        ))}
+      </div>
+
       <Card className="p-4">
-        <h2 className="font-extrabold">Request a promotion</h2>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div><Label>Type</Label><Select value={form.addon_type} onValueChange={v => setForm({ ...form, addon_type: v })} options={[{ value: "featured", label: "Featured listing" }, { value: "zone", label: "Zone spotlight" }, { value: "sponsored", label: "Sponsored (badge)" }]} /></div>
-          <div><Label>Duration (days)</Label><Input type="number" min="1" value={form.duration_days} onChange={e => setForm({ ...form, duration_days: e.target.value })} /></div>
-          <div><Label>Budget (₹)</Label><Input type="number" min="0" value={form.price_paise} onChange={e => setForm({ ...form, price_paise: e.target.value })} /></div>
-          <div className="flex items-end pb-2"><label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={form.sponsored_badge} onChange={e => setForm({ ...form, sponsored_badge: e.target.checked })} /> Show “Sponsored” badge</label></div>
+        <h2 className="font-extrabold">Create a campaign — {selectedPackage?.name ?? "choose a package above"}</h2>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {form.package_code === "zone_sponsor" && (
+            <div><Label>Zone</Label><Select value={form.zone_id} onValueChange={v => setForm({ ...form, zone_id: v })} options={zones.map(z => ({ value: z.id, label: `${z.name}${z.area ? ` — ${z.area}` : ""}` }))} placeholder="Choose a zone" /></div>
+          )}
+          <div><Label>Start date (optional — defaults to now)</Label><Input type="datetime-local" value={form.starts_at} onChange={e => setForm({ ...form, starts_at: e.target.value })} /></div>
+          <div className="sm:col-span-2"><UploadField restaurantId={rid} kind="ad" label="Creative (image)" value={form.creative_url} onChange={v => setForm({ ...form, creative_url: v })} /></div>
         </div>
-        <Button className="mt-3" disabled={busy} onClick={() => void request()}>{busy ? "Requesting…" : "Request promotion"}</Button>
-        <p className="mt-2 text-xs text-muted">Promotions are disabled platform-wide until NahiQ turns the addons flag on — requests made while disabled are refused with a clear message, not a silent failure.</p>
+        {selectedPackage && (
+          <p className="mt-2 text-sm text-muted">Price: {inr(selectedPackage.price_paise)} for {selectedPackage.duration_days} days. <strong>Demo payment — no real money moves</strong> until a live payment gateway is configured; the campaign is then submitted for NahiQ approval.</p>
+        )}
+        <Button className="mt-3" disabled={!selectedPackage || busy || (form.package_code === "zone_sponsor" && !form.zone_id)} onClick={() => void submit()}>{busy ? "Submitting…" : "Submit for approval"}</Button>
       </Card>
-      {addons.length ? (
+
+      {campaigns.length ? (
         <Card className="p-4">
-          <Table head={["Type", "Duration", "Budget", "Status", "Starts", "Ends"]}>
-            {addons.map(a => (
-              <tr key={a.id} className="border-b border-line">
-                <td className="px-3 py-2 font-bold">{a.addon_type}{a.sponsored_badge ? " · Sponsored" : ""}</td>
-                <td className="px-3 py-2">{a.duration_days} days</td>
-                <td className="px-3 py-2">{inr(a.price_paise)}</td>
-                <td className="px-3 py-2">{a.is_active ? "Active" : "Requested — awaiting activation"}</td>
-                <td className="px-3 py-2">{a.starts_at ? new Date(a.starts_at).toLocaleDateString("en-IN") : "—"}</td>
-                <td className="px-3 py-2">{a.ends_at ? new Date(a.ends_at).toLocaleDateString("en-IN") : "—"}</td>
+          <h2 className="mb-3 font-extrabold">Your campaigns</h2>
+          <Table head={["Package", "Status", "Window", "Payment", "Impressions", "Clicks", "Menu visits", ""]}>
+            {campaigns.map(c => (
+              <tr key={c.id} className="border-b border-line">
+                <td className="px-3 py-2 font-bold">{c.package_name}{c.creative_url ? <span className="ml-2 text-xs text-muted">🖼 creative</span> : null}</td>
+                <td className="px-3 py-2">{c.status}{c.is_live ? " · LIVE" : ""}{c.review_reason ? <><br /><span className="text-xs text-muted">{c.review_reason}</span></> : null}</td>
+                <td className="px-3 py-2">{c.starts_at ? new Date(c.starts_at).toLocaleDateString("en-IN") : "—"} → {c.ends_at ? new Date(c.ends_at).toLocaleDateString("en-IN") : "—"}</td>
+                <td className="px-3 py-2">{c.payment_status === "demo" ? "Demo (no money moved)" : c.payment_status}</td>
+                <td className="px-3 py-2">{c.impressions}</td>
+                <td className="px-3 py-2">{c.clicks}</td>
+                <td className="px-3 py-2">{c.menu_visits}</td>
+                <td className="px-3 py-2">{["pending_approval", "approved", "active"].includes(c.status) ? <Button variant="outline" className="px-2 py-1 text-xs" onClick={() => void cancel(c.id)}>Cancel</Button> : null}</td>
               </tr>
             ))}
           </Table>
+          <p className="mt-2 text-xs text-muted">Impressions, clicks and menu visits are real events recorded from the mobile app — never estimated or fabricated.</p>
         </Card>
-      ) : <Empty title="No promotions yet" hint="Request your first featured or sponsored listing above." />}
+      ) : <Empty title="No campaigns yet" hint="Pick a package above and submit your first campaign for approval." />}
     </div>
   );
 }

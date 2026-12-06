@@ -305,12 +305,15 @@ cd backend
 .\.venv\Scripts\Activate.ps1
 python -m pytest -q
 # [macOS/Linux: source .venv/bin/activate; python -m pytest -q]
-# Expected: 100 passed — order workflow, rejection, idempotency, overbooking,
+# Expected: 121 passed — order workflow, rejection, idempotency, overbooking,
 # permissions, the 8 role/scope tests, the 8 location-discovery tests,
 # Phase 2 billing, compliance, and the 4 terms-acceptance tests, plus the
 # 16 Phase 1 tests (customisation validation + pricing, conditionals
 # incl. option-only conditions, ready-time engine, capacity overbooking,
-# QR/OTP single-use, duplicate prevention, zones, images).
+# QR/OTP single-use, duplicate prevention, zones, images) and the 21
+# Phase 2 (Growth) tests (coupon/offer rules, funding separation, redemption
+# release, ad approval flow, reorder re-check, server GST preview, READY
+# notification, live-campaign events).
 
 # Web app builds:
 cd ..\apps\web;        npm run build
@@ -350,10 +353,21 @@ cd ..\mobile;          npx tsc --noEmit
 | Zones, kitchen capacity, prep-time rules | Real |
 | Image metadata + signed uploads (gallery/product/banner/offer/zone) | Real (metadata; storage via signed URLs) |
 | Restaurant availability/staff/promotions pages | UI built; some save **locally only** (labelled in-app) |
+| Offers & coupons (3-tab page), advertising campaigns, growth analytics | Real (server-validated, funding split, CSV export) |
+| Ad approval flow + Sponsored labels + real ad events | Real (admin approval required; demo payment labelled) |
+| Reorder with server re-check + diff, favourite dishes, order preview | Real |
+| My Profile / Payment History / Account Settings / support tickets | Real (backed by profile, orders and ticket endpoints) |
+| Notifications list + ready-to-collect counter/instructions | Real (READY creates an `order_ready` notification) |
 
 ## Verified (2026-12-06)
 
-- Backend `pytest`: **100 passed** (84 existing + 16 Phase 1 tests).
+- Backend `pytest`: **121 passed** (100 Phase 1 + 21 Phase 2), verified 2026-12-06 after
+  fixing 7 bugs found during verification (READY-transition `order_number` AttributeError,
+  ad-package seeding never committing, ad-event singular/plural count mapping, two Phase 2
+  test bugs, one unverified-restaurant test setup, and three frontend type errors).
+- `npm run build` passes for website, restaurant and admin; mobile `npx tsc --noEmit` clean.
+- Live 20-step Phase 2 smoke test passed (offer + coupon → order → cancel → redemption
+  released → ad campaign → admin approve → Sponsored → reorder price-change diff).
 - Live end-to-end smoke test against the running API (temp SQLite DB):
   browse → customise a product with a conditional question (Size=Large →
   "Choose a drink") → Quick Pickup checkout → simulated payment → status

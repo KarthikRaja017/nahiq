@@ -121,6 +121,51 @@ RESTAURANTS = [
               ("Desserts", [("Gulab Jamun (2 pc)", 5000, 5)])]},
 ]
 
+# ---------- Phase 2 — real food photography for seed/demo data ----------
+# Every URL below was verified to return HTTP 200 (2026-12-06, HEAD
+# requests). Each dish name maps to one matching photo; the same dish at
+# different restaurants shares its photo (it is the same food), but no
+# unrelated dish reuses another dish's photo. Unsplash CDN URLs
+# (images.unsplash.com) — stable, hotlinkable, no key needed.
+_U = "https://images.unsplash.com/"
+DISH_IMAGES = {
+    "Idli (2 pc) with Sambar": _U + "photo-1589301760014-d929f3979dbc?w=800&q=80",
+    "Dosa — Plain": _U + "photo-1541518763669-27fef04b14ea?w=800&q=80",
+    "Masala Dosa": _U + "photo-1630383249896-424e482df921?w=800&q=80",
+    "Pongal": _U + "photo-1631515243349-e0cb75fb8d3a?w=800&q=80",
+    "Filter Coffee": _U + "photo-1509042239860-f550ce710b93?w=800&q=80",
+    "South Indian Meals": _U + "photo-1589302168068-964664d93dc0?w=800&q=80",
+    "Curd Rice": _U + "photo-1546833999-b9f581a1996d?w=800&q=80",
+    "Lemon Rice": _U + "photo-1476224203421-9ac39bcb3327?w=800&q=80",
+    "Chicken Biryani": _U + "photo-1563379091339-03b21ab4a4f8?w=800&q=80",
+    "Mutton Biryani": _U + "photo-1626777552726-4a6b54c97e46?w=800&q=80",
+    "Veg Biryani": _U + "photo-1610192244261-3f33de3f55e4?w=800&q=80",
+    "Egg Biryani": _U + "photo-1606755962773-d324e0a13086?w=800&q=80",
+    "Chicken 65": _U + "photo-1603360946369-dc9bb6258143?w=800&q=80",
+    "Mutton Chukka": _U + "photo-1599487488170-d11ec9c172f0?w=800&q=80",
+    "Onion Dosa": _U + "photo-1626074353765-517a681e40be?w=800&q=80",
+    "Cheese Dosa": _U + "photo-1596797038530-2c107229654b?w=800&q=80",
+    "Rava Dosa": _U + "photo-1606491956689-2ea866880c84?w=800&q=80",
+    "Uttapam": _U + "photo-1626082927389-6cd097cdc6ec?w=800&q=80",
+    "Mango Lassi": _U + "photo-1625398407796-82650a8c135f?w=800&q=80",
+    "Buttermilk": _U + "photo-1610057099443-fde8c4d50f91?w=800&q=80",
+    "Chettinad Chicken": _U + "photo-1565557623262-b51c2513a641?w=800&q=80",
+    "Karaikudi Mutton": _U + "photo-1559847844-5315695dadae?w=800&q=80",
+    "Parotta (2 pc)": _U + "photo-1604908176997-125f25cc6f3d?w=800&q=80",
+    "Gulab Jamun (2 pc)": _U + "photo-1567620905732-2d1ec7ab7445?w=800&q=80",
+}
+RESTAURANT_IMAGES = {
+    "Annam Veg Restaurant — T. Nagar": _U + "photo-1552566626-52f8b828add9?w=800&q=80",
+    "Buhari Biryani House — Anna Nagar": _U + "photo-1517248135467-4c7edcad34c4?w=800&q=80",
+    "Dosa Junction — Velachery": _U + "photo-1555396273-367ea4eb4db5?w=800&q=80",
+    "Anbu Tiffin Centre — Coimbatore": _U + "photo-1589302168068-964664d93dc0?w=800&q=80",
+    "Sangeetha Veg — Adyar": _U + "photo-1567337710282-00832b415979?w=800&q=80",
+    "Chennai Biryani House — Mylapore": _U + "photo-1563379091339-03b21ab4a4f8?w=800&q=80",
+    "Anjappar Chettinad — Nungambakkam": _U + "photo-1599487488170-d11ec9c172f0?w=800&q=80",
+    "Madras Coffee House — Besant Nagar": _U + "photo-1509042239860-f550ce710b93?w=800&q=80",
+}
+
+
 # KAM demo portfolio: the first two Chennai restaurants.
 KAM_MAPPED = ["Annam Veg Restaurant — T. Nagar", "Buhari Biryani House — Anna Nagar"]
 
@@ -217,6 +262,7 @@ def seed_demo(db: Session) -> dict:
                           area=r["area"], address=r["address"],
                           phone=r["phone"], is_veg=r["is_veg"], is_verified=True,
                           verification_status="approved",
+                          image_url=RESTAURANT_IMAGES.get(r["name"]),
                           fssai_license_number=r.get("fssai_license_number"),
                           fssai_valid_until=r.get("fssai_valid_until"),
                           gstin=r.get("gstin"),
@@ -235,7 +281,8 @@ def seed_demo(db: Session) -> dict:
             db.flush()
             for name, price, prep in items:
                 db.add(MenuItem(restaurant_id=rest.id, category_id=cat.id, name=name,
-                                price_paise=price, is_veg=r["is_veg"], prep_time_minutes=prep))
+                                price_paise=price, is_veg=r["is_veg"], prep_time_minutes=prep,
+                                image_url=DISH_IMAGES.get(name)))
         created += 1
     # KAM portfolio (idempotent).
     dev = users["dev@nahiq.demo"]

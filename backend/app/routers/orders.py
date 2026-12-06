@@ -34,7 +34,16 @@ def _snapshots(db, order):
 
 
 def _out(db, order, pickup_otp=None):
-    return order_out(order, pickup_otp=pickup_otp, item_customisations=_snapshots(db, order))
+    out = order_out(order, pickup_otp=pickup_otp, item_customisations=_snapshots(db, order))
+    # Thumbnails for order history / tracking: current menu-item image.
+    from app.models import MenuItem
+    ids = [i.get("menu_item_id") for i in out["items"] if i.get("menu_item_id")]
+    if ids:
+        images = {m.id: m.image_url for m in
+                  db.query(MenuItem).filter(MenuItem.id.in_(ids)).all()}
+        for it in out["items"]:
+            it["image_url"] = images.get(it.get("menu_item_id"))
+    return out
 
 
 def _can_read_order(user: User, order: Order, db: Session) -> bool:
@@ -94,6 +103,53 @@ def list_orders(mine: bool = False, restaurant_id: int | None = None,
             query = query.filter_by(user_id=user.id)
     orders = query.order_by(Order.id.desc()).all()
     return [_out(db, o) for o in orders]
+
+
+@router.post("/preview")
+def preview_order(data: dict, user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    """Server totals for checkout display — subtotal, discount, GST at
+    the server's rate and total. Creates nothing; the client must never
+    compute GST itself (the old 5%-hardcoded display is gone)."""
+    import json as _json
+    restaurant_id = data.get("restaurant_id")
+    if not restaurant_id:
+        raise HTTPException(status_code=400, detail="restaurant_id is required")
+    raw_items = []
+    for raw in data.get("items") or []:
+        customisations = raw.get("customisations")
+        if isinstance(customisations, str):
+            try:
+                customisations = _json.loads(customisations)
+            except ValueError:
+                customisations = None
+        merged = dict(customisations) if isinstance(customisations, dict) else {}
+        if raw.get("variant_id") is not None:
+            merged["variant_id"] = raw["variant_id"]
+        if raw.get("addon_ids"):
+            merged["addon_ids"] = list(raw["addon_ids"])
+        raw_items.append({"menu_item_id": raw["menu_item_id"],
+                          "quantity": raw.get("quantity", 1),
+                          "customisations": merged or None})
+    if not raw_items:
+        raise HTTPException(status_code=400, detail="Order has no items")
+    return order_service.preview_totals(
+        db, user, restaurant_id, raw_items,
+        coupon_code=(data.get("coupon_code") or "").strip().upper() or None,
+        offer_id=data.get("offer_id"),
+        outlet_id=data.get("outlet_id"))
+
+
+@router.get("/{oid}/reorder-preview")
+def reorder_preview(oid: int, user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    """Re-check a past order against today's menu before reordering:
+    availability, current prices and customisation options, with the
+    exact diff per line. Only the customer who placed it may preview."""
+    order = _order_or_404(db, oid)
+    if order.user_id != user.id and user.role != SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Not allowed to reorder this order")
+    return order_service.reorder_preview(db, user, order)
 
 
 @router.get("/{oid}/invoice")

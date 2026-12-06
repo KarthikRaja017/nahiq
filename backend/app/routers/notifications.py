@@ -29,6 +29,7 @@ def create_notification(data: NotificationCreate, user: User = Depends(get_curre
 def my_notifications(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     rows = db.query(Notification).filter_by(user_id=user.id).order_by(Notification.id.desc()).all()
     return [{"id": n.id, "title": n.title, "body": n.body, "type": n.type,
+             "reference_id": n.reference_id,
              "is_read": n.is_read, "created_at": n.created_at.isoformat() if n.created_at else None} for n in rows]
 
 

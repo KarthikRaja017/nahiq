@@ -22,6 +22,8 @@ const NAV: { href: string; label: string; icon: typeof LayoutDashboard; roles: R
   { href: "/analytics", label: "Analytics", icon: BarChart3, roles: ["super_admin", "city_manager", "key_account_manager"] },
   { href: "/subscriptions", label: "Subscriptions", icon: CreditCard, roles: ["super_admin", "city_manager"] },
   { href: "/promotions", label: "Promotions", icon: Megaphone, roles: ["super_admin"] },
+  { href: "/ads", label: "Ad Management", icon: Megaphone, roles: ["super_admin"] },
+  { href: "/banners", label: "Banners & images", icon: Store, roles: ["super_admin"] },
   { href: "/audit", label: "Audit log", icon: ScrollText, roles: ["super_admin"] },
   { href: "/roles", label: "Roles & permissions", icon: KeyRound, roles: ["super_admin"] },
   { href: "/staff", label: "Staff & Roles", icon: UserCog, roles: ["super_admin"] },

@@ -6,7 +6,7 @@ import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery } from "@tanstack/react-query";
-import type { ReadyTime, ScheduledWindow } from "@nahiq/api-client";
+import type { OrderPreview, ReadyTime, ScheduledWindow } from "@nahiq/api-client";
 import { api, errorMessage } from "../src/lib/api";
 import { useAuth } from "../src/store/auth";
 import { useCart } from "../src/store/cart";
@@ -53,7 +53,7 @@ type Phase = "form" | "processing" | "success" | "failed";
 
 export default function Checkout() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ coupon?: string }>();
+  const params = useLocalSearchParams<{ coupon?: string; offer?: string }>();
   const queryClient = useQueryClient();
   const user = useAuth((s) => s.user);
   const items = useCart((s) => s.items);
@@ -74,6 +74,7 @@ export default function Checkout() {
   const idempotencyKey = useRef(generateIdempotencyKey());
 
   const coupon = params.coupon?.trim().toUpperCase() || null;
+  const offerId = params.offer ? Number(params.offer) : null;
   const [discount, setDiscount] = useState(0);
   useEffect(() => {
     if (!coupon || !restaurantId) { setDiscount(0); return; }
@@ -83,6 +84,32 @@ export default function Checkout() {
       .catch(() => { if (live) setDiscount(0); });
     return () => { live = false; };
   }, [coupon, restaurantId, subtotal]);
+
+  // Server totals: GST and the final total come from POST /orders/preview,
+  // never from a client-side rate. Falls back to the local estimate only
+  // if the preview call fails (e.g. offline); the server still re-validates
+  // everything when the order is placed.
+  const [preview, setPreview] = useState<OrderPreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const itemsKey = items.map((i) => `${i.menuItemId}:${i.quantity}:${i.unitPricePaise}`).join(",");
+  useEffect(() => {
+    if (!restaurantId || items.length === 0) { setPreview(null); return; }
+    let live = true;
+    void api.previewOrder({
+      restaurant_id: Number(restaurantId),
+      items: items.map((i) => ({
+        menu_item_id: Number(i.menuItemId),
+        quantity: i.quantity,
+        customisations: i.customisations,
+      })),
+      ...(coupon ? { coupon_code: coupon } : {}),
+      ...(offerId ? { offer_id: offerId } : {}),
+    })
+      .then((p) => { if (live) { setPreview(p); setPreviewError(null); } })
+      .catch((err) => { if (live) { setPreview(null); setPreviewError(errorMessage(err)); } });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coupon, offerId, restaurantId, itemsKey]);
 
   // Smart Ready-Time: live estimate + workload for the cart's items.
   const readyQuery = useQuery({
@@ -123,8 +150,20 @@ export default function Checkout() {
     defaultValues: { name: user?.full_name ?? "", phone: user?.phone ?? "" },
   });
 
-  const gst = Math.round((subtotal - discount) * 0.05);
-  const total = subtotal - discount + gst;
+  // Totals: server preview when available, local estimate otherwise.
+  const serverDiscount = preview?.discount_paise ?? discount;
+  const gst = preview?.gst_paise ?? Math.round((subtotal - serverDiscount) * 0.05);
+  const gstRate = preview?.gst_rate ?? 0.05;
+  const total = preview?.total_paise ?? subtotal - serverDiscount + gst;
+  const appliedLabel = preview?.applied
+    ? preview.applied.type === "coupon"
+      ? `Coupon ${preview.applied.code ?? coupon}`
+      : `Offer — ${preview.applied.name ?? ""}`
+    : coupon
+      ? `Coupon ${coupon}`
+      : offerId
+        ? "Offer"
+        : null;
 
   const placeOrder = async (values: Form) => {
     if (!restaurantId || items.length === 0) {
@@ -160,6 +199,7 @@ export default function Checkout() {
           customer_name: values.name,
           customer_phone: values.phone,
           ...(coupon ? { coupon_code: coupon } : {}),
+          ...(offerId ? { offer_id: offerId } : {}),
           items: items.map((i) => ({
             menu_item_id: Number(i.menuItemId),
             name: i.name,
@@ -451,14 +491,19 @@ export default function Checkout() {
           <Text style={{ color: C.textSecondary }}>Subtotal</Text>
           <Text style={{ color: C.text }}>{inr(subtotal)}</Text>
         </View>
-        {discount > 0 ? (
+        {serverDiscount > 0 ? (
           <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 }}>
-            <Text style={{ color: C.success }}>Coupon {coupon}</Text>
-            <Text style={{ color: C.success }}>−{inr(discount)}</Text>
+            <Text style={{ color: C.success }}>{appliedLabel}</Text>
+            <Text style={{ color: C.success }}>−{inr(serverDiscount)}</Text>
           </View>
         ) : null}
+        {previewError ? (
+          <Text style={{ fontSize: 12, color: C.danger, marginTop: 4 }}>
+            Server totals unavailable ({previewError}) — showing an estimate; the server confirms the final total when you place the order.
+          </Text>
+        ) : null}
         <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 }}>
-          <Text style={{ color: C.textSecondary }}>Taxes (GST 5%)</Text>
+          <Text style={{ color: C.textSecondary }}>Taxes (GST {Math.round(gstRate * 100)}%){preview ? "" : " — estimate"}</Text>
           <Text style={{ color: C.text }}>{inr(gst)}</Text>
         </View>
         <View style={{ flexDirection: "row", justifyContent: "space-between", paddingTop: 8 }}>

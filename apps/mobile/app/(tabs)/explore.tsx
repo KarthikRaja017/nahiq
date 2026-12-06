@@ -75,6 +75,7 @@ export default function ExploreScreen() {
     if (sort === "rating") list = [...list].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
     if (sort === "ready") list = [...list].sort((a, b) => (a.avg_pickup_minutes ?? 999) - (b.avg_pickup_minutes ?? 999));
     if (sort === "popularity") list = [...list].sort((a, b) => (b.rating_count ?? 0) - (a.rating_count ?? 0));
+    if (sort === "price") list = [...list].sort((a, b) => (a.min_price_paise ?? Number.MAX_SAFE_INTEGER) - (b.min_price_paise ?? Number.MAX_SAFE_INTEGER));
     return list;
   }, [query.data, openOnly, vegOnly, offersOnly, offerRestaurantIds, sort]);
 

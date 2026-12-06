@@ -59,6 +59,15 @@ def _with_open_state(db: Session, r: Restaurant) -> dict:
                  .filter_by(restaurant_id=r.id, is_active=True, sponsored_badge=True)
                  .filter((PromotionAddon.ends_at.is_(None)) | (PromotionAddon.ends_at > now))
                  .first() is not None)
+    if not sponsored:
+        # Phase 2: a live, admin-approved ad campaign also earns the
+        # "Sponsored" label (featured / zone sponsor / spotlight).
+        from app.services import advertising as _ads
+        sponsored = r.id in _ads.live_campaign_restaurant_ids(db)
+    from app.models import MenuItem as _MenuItem
+    cheapest = (db.query(_MenuItem.price_paise)
+                .filter_by(restaurant_id=r.id, is_available=True)
+                .order_by(_MenuItem.price_paise).first())
     d = restaurant_out(r)
     d.update({
         "is_open": open_now,
@@ -67,6 +76,8 @@ def _with_open_state(db: Session, r: Restaurant) -> dict:
         "cuisines": [c.strip() for c in (r.cuisine_type or "").split(",") if c.strip()],
         "cover_url": r.image_url,
         "avg_pickup_minutes": r.avg_prep_time_minutes,
+        # Cheapest available dish — drives the "Price: low to high" sort.
+        "min_price_paise": cheapest[0] if cheapest else None,
         "sponsored": sponsored,
     })
     return d

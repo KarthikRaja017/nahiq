@@ -243,6 +243,8 @@ class OrderCreate(BaseModel):
     items: Optional[list[OrderItemIn]] = None
     idempotency_key: Optional[str] = None
     coupon_code: Optional[str] = None
+    # Phase 2 — one discount per order: coupon_code OR offer_id, never both.
+    offer_id: Optional[int] = None
     # Client-sent totals are IGNORED — the server recomputes subtotal/GST/
     # total from menu prices, variant/add-on deltas and the coupon.
     subtotal_paise: Optional[int] = None
@@ -430,6 +432,14 @@ class CouponCreate(BaseModel):
     # Phase 1 — who funds the offer: restaurant_funded | nahiq_funded.
     funding_source: str = "restaurant_funded"
     image_url: Optional[str] = None
+    # Phase 2 — rules enforced server-side (services/coupons.py).
+    max_discount_paise: Optional[int] = Field(default=None, ge=0)
+    first_order_only: bool = False
+    per_customer_limit: Optional[int] = Field(default=None, gt=0)
+    product_ids: Optional[list[int]] = None
+    category_ids: Optional[list[int]] = None
+    outlet_ids: Optional[list[int]] = None
+    zone_ids: Optional[list[str]] = None
 
     @field_validator("discount_value")
     @classmethod
@@ -443,12 +453,24 @@ class CouponValidateIn(BaseModel):
     code: str
     restaurant_id: Optional[int] = None
     subtotal_paise: int = Field(ge=0)
+    # Phase 2 — item/outlet/zone context so product/category/outlet/zone
+    # restrictions can be checked server-side.
+    items: Optional[list[dict]] = None
+    outlet_id: Optional[int] = None
+    zone_ids: Optional[list[str]] = None
 
 
 class CouponUpdate(BaseModel):
     is_active: Optional[bool] = None
     valid_until: Optional[datetime] = None
     max_uses: Optional[int] = Field(default=None, gt=0)
+    max_discount_paise: Optional[int] = Field(default=None, ge=0)
+    first_order_only: Optional[bool] = None
+    per_customer_limit: Optional[int] = Field(default=None, gt=0)
+    product_ids: Optional[list[int]] = None
+    category_ids: Optional[list[int]] = None
+    outlet_ids: Optional[list[int]] = None
+    zone_ids: Optional[list[str]] = None
 
 
 class CustomerAddressIn(BaseModel):
@@ -656,3 +678,127 @@ class ReviewReportIn(BaseModel):
 
 class ReviewModerateIn(BaseModel):
     is_hidden: bool
+
+
+# ---------- Phase 2 (Growth): offers / advertising ----------
+
+class OfferCreate(BaseModel):
+    restaurant_id: Optional[int] = None  # null = platform-wide (Super Admin only)
+    name: str
+    description: Optional[str] = None
+    discount_type: str = Field(pattern=r"^(percent|fixed|bogo|free_item)$")
+    discount_value: int = Field(default=0, ge=0)
+    min_order_paise: int = Field(default=0, ge=0)
+    max_discount_paise: Optional[int] = Field(default=None, ge=0)
+    buy_quantity: Optional[int] = Field(default=None, ge=1)
+    free_quantity: Optional[int] = Field(default=None, ge=1)
+    free_item_id: Optional[int] = None
+    product_ids: Optional[list[int]] = None
+    category_ids: Optional[list[int]] = None
+    outlet_ids: Optional[list[int]] = None
+    zone_ids: Optional[list[str]] = None
+    customer_eligibility: str = "all"  # all|first_order|returning
+    valid_from: Optional[datetime] = None
+    valid_until: Optional[datetime] = None
+    funding_source: str = "restaurant_funded"
+    image_url: Optional[str] = None
+
+    @field_validator("discount_type")
+    @classmethod
+    def _type_rules(cls, v, info):
+        return v
+
+    @field_validator("customer_eligibility")
+    @classmethod
+    def _elig(cls, v):
+        if v not in {"all", "first_order", "returning"}:
+            raise ValueError("customer_eligibility must be all, first_order or returning")
+        return v
+
+    @field_validator("funding_source")
+    @classmethod
+    def _funding(cls, v):
+        if v not in {"restaurant_funded", "nahiq_funded"}:
+            raise ValueError("funding_source must be restaurant_funded or nahiq_funded")
+        return v
+
+
+class OfferUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    discount_type: Optional[str] = None
+    discount_value: Optional[int] = Field(default=None, ge=0)
+    min_order_paise: Optional[int] = Field(default=None, ge=0)
+    max_discount_paise: Optional[int] = None
+    buy_quantity: Optional[int] = Field(default=None, ge=1)
+    free_quantity: Optional[int] = Field(default=None, ge=1)
+    free_item_id: Optional[int] = None
+    product_ids: Optional[list[int]] = None
+    category_ids: Optional[list[int]] = None
+    outlet_ids: Optional[list[int]] = None
+    zone_ids: Optional[list[str]] = None
+    customer_eligibility: Optional[str] = None
+    valid_from: Optional[datetime] = None
+    valid_until: Optional[datetime] = None
+    image_url: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class OfferValidateIn(BaseModel):
+    offer_id: int
+    restaurant_id: Optional[int] = None
+    subtotal_paise: int = Field(ge=0)
+    items: Optional[list[dict]] = None
+    outlet_id: Optional[int] = None
+    zone_ids: Optional[list[str]] = None
+
+
+class AdPackageIn(BaseModel):
+    code: str
+    name: str
+    description: Optional[str] = None
+    price_paise: int = Field(ge=0)
+    duration_days: int = Field(gt=0)
+    is_active: bool = True
+
+
+class AdPackageUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    price_paise: Optional[int] = Field(default=None, ge=0)
+    duration_days: Optional[int] = Field(default=None, gt=0)
+    is_active: Optional[bool] = None
+
+
+class AdCampaignCreate(BaseModel):
+    restaurant_id: int
+    package_code: str  # local_boost|featured|popular_choice|zone_sponsor|monthly_spotlight
+    outlet_id: Optional[int] = None
+    zone_id: Optional[str] = None
+    starts_at: Optional[datetime] = None
+    creative_url: Optional[str] = None
+    creative_storage_path: Optional[str] = None
+    # Demo payment (no live gateway configured): payment_status is
+    # recorded as 'demo' and labelled as such in every UI.
+    demo_payment: bool = True
+
+
+class AdCampaignReviewIn(BaseModel):
+    approved: bool
+    reason: Optional[str] = None
+
+
+class AdEventIn(BaseModel):
+    campaign_id: int
+    event_type: str = Field(pattern=r"^(impression|click|menu_visit)$")
+
+
+class FavouriteItemIn(BaseModel):
+    menu_item_id: int
+
+
+class CustomerProfileIn(BaseModel):
+    display_name: Optional[str] = None
+    dietary_preference: Optional[str] = None
+    date_of_birth: Optional[date] = None
+    avatar_url: Optional[str] = None

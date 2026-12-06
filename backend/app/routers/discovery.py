@@ -45,6 +45,11 @@ def _enrich(db: Session, r: Restaurant, distance_km: float) -> dict:
                  .filter_by(restaurant_id=r.id, is_active=True, sponsored_badge=True)
                  .filter((PromotionAddon.ends_at.is_(None)) | (PromotionAddon.ends_at > now))
                  .first() is not None)
+    if not sponsored:
+        # Phase 2: a live, admin-approved ad campaign also earns the
+        # "Sponsored" label (featured / zone sponsor / spotlight).
+        from app.services import advertising as _ads
+        sponsored = r.id in _ads.live_campaign_restaurant_ids(db)
     d.update({
         "distance_km": round(distance_km, 2),
         "eta_minutes": geo_service.eta_minutes(distance_km),
@@ -57,6 +62,11 @@ def _enrich(db: Session, r: Restaurant, distance_km: float) -> dict:
         "pickup_available_today": geo_service.pickup_available_today(db, r),
         "sponsored": sponsored,
     })
+    from app.models import MenuItem as _MenuItem
+    cheapest = (db.query(_MenuItem.price_paise)
+                .filter_by(restaurant_id=r.id, is_available=True)
+                .order_by(_MenuItem.price_paise).first())
+    d["min_price_paise"] = cheapest[0] if cheapest else None
     return d
 
 

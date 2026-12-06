@@ -270,3 +270,41 @@ SELECT r.id, c.id, v.name, v.price, TRUE, v.prep
 FROM restaurants r JOIN menu_categories c ON c.restaurant_id = r.id AND c.name = 'Desserts',
      (VALUES ('Gulab Jamun (2 pc)', 5000, 5)) AS v(name, price, prep)
 WHERE r.name LIKE '%Madras Coffee House%';
+
+-- Phase 2 — real food photography (same URLs as backend/app/services/
+-- seed_service.py DISH_IMAGES / RESTAURANT_IMAGES; every URL verified
+-- HTTP 200 on 2026-12-06). One photo per dish name; restaurant covers
+-- are distinct per restaurant.
+UPDATE restaurants SET image_url = 'https://images.unsplash.com/photo-1552566626-52f8b828add9?w=800&q=80' WHERE name LIKE '%Annam%';
+UPDATE restaurants SET image_url = 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800&q=80' WHERE name LIKE '%Buhari%';
+UPDATE restaurants SET image_url = 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=800&q=80' WHERE name LIKE '%Dosa Junction%';
+UPDATE restaurants SET image_url = 'https://images.unsplash.com/photo-1589302168068-964664d93dc0?w=800&q=80' WHERE name LIKE '%Anbu%';
+UPDATE restaurants SET image_url = 'https://images.unsplash.com/photo-1567337710282-00832b415979?w=800&q=80' WHERE name LIKE '%Sangeetha%';
+UPDATE restaurants SET image_url = 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=800&q=80' WHERE name LIKE '%Chennai Biryani House%';
+UPDATE restaurants SET image_url = 'https://images.unsplash.com/photo-1599487488170-d11ec9c172f0?w=800&q=80' WHERE name LIKE '%Anjappar%';
+UPDATE restaurants SET image_url = 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?w=800&q=80' WHERE name LIKE '%Madras Coffee House%';
+
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1589301760014-d929f3979dbc?w=800&q=80' WHERE name = 'Idli (2 pc) with Sambar';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1541518763669-27fef04b14ea?w=800&q=80' WHERE name = 'Dosa — Plain';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1630383249896-424e482df921?w=800&q=80' WHERE name = 'Masala Dosa';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1631515243349-e0cb75fb8d3a?w=800&q=80' WHERE name = 'Pongal';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?w=800&q=80' WHERE name = 'Filter Coffee';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1589302168068-964664d93dc0?w=800&q=80' WHERE name = 'South Indian Meals';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=800&q=80' WHERE name = 'Curd Rice';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1476224203421-9ac39bcb3327?w=800&q=80' WHERE name = 'Lemon Rice';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=800&q=80' WHERE name = 'Chicken Biryani';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1626777552726-4a6b54c97e46?w=800&q=80' WHERE name = 'Mutton Biryani';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1610192244261-3f33de3f55e4?w=800&q=80' WHERE name = 'Veg Biryani';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1606755962773-d324e0a13086?w=800&q=80' WHERE name = 'Egg Biryani';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1603360946369-dc9bb6258143?w=800&q=80' WHERE name = 'Chicken 65';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1599487488170-d11ec9c172f0?w=800&q=80' WHERE name = 'Mutton Chukka';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1626074353765-517a681e40be?w=800&q=80' WHERE name = 'Onion Dosa';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1596797038530-2c107229654b?w=800&q=80' WHERE name = 'Cheese Dosa';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1606491956689-2ea866880c84?w=800&q=80' WHERE name = 'Rava Dosa';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1626082927389-6cd097cdc6ec?w=800&q=80' WHERE name = 'Uttapam';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1625398407796-82650a8c135f?w=800&q=80' WHERE name = 'Mango Lassi';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1610057099443-fde8c4d50f91?w=800&q=80' WHERE name = 'Buttermilk';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1565557623262-b51c2513a641?w=800&q=80' WHERE name = 'Chettinad Chicken';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1559847844-5315695dadae?w=800&q=80' WHERE name = 'Karaikudi Mutton';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1604908176997-125f25cc6f3d?w=800&q=80' WHERE name = 'Parotta (2 pc)';
+UPDATE menu_items SET image_url = 'https://images.unsplash.com/photo-1567620905732-2d1ec7ab7445?w=800&q=80' WHERE name = 'Gulab Jamun (2 pc)';

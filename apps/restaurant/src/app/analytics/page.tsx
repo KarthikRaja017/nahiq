@@ -17,7 +17,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { authedApi, errMsg, type Order } from "@/lib/api";
+import { authedApi, errMsg, type GrowthAnalytics, type Order } from "@/lib/api";
 import { restaurantId } from "@/lib/orders";
 import { inr, todayISO } from "@/lib/format";
 import {
@@ -82,6 +82,7 @@ function cutoffIso(range: RangeKey): string | null {
 export default function AnalyticsPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [analytics, setAnalytics] = useState<BackendAnalytics | null>(null);
+  const [growth, setGrowth] = useState<GrowthAnalytics | null>(null);
   const [range, setRange] = useState<RangeKey>("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -93,9 +94,10 @@ export default function AnalyticsPage() {
       return;
     }
     setLoading(true);
-    const [os, an] = await Promise.allSettled([
+    const [os, an, gr] = await Promise.allSettled([
       authedApi().listOrders({ restaurant_id: rid }),
       authedApi().restaurantAnalytics(rid),
+      authedApi().growthAnalytics(rid),
     ]);
     if (os.status === "fulfilled") {
       setOrders(os.value);
@@ -106,7 +108,26 @@ export default function AnalyticsPage() {
     if (an.status === "fulfilled") {
       setAnalytics(an.value as BackendAnalytics);
     }
+    if (gr.status === "fulfilled") {
+      setGrowth(gr.value);
+    }
     setLoading(false);
+  }, [rid]);
+
+  const downloadCsv = useCallback(async () => {
+    if (!rid) return;
+    try {
+      const text = await authedApi().getAnalyticsCsv(rid);
+      const blob = new Blob([text], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `nahiq-analytics-${rid}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(errMsg(e));
+    }
   }, [rid]);
 
   useEffect(() => {
@@ -174,16 +195,17 @@ export default function AnalyticsPage() {
     const daily = [...dayMap.values()].sort((a, b) => a.isoDate.localeCompare(b.isoDate));
 
     // Item-level aggregation (uses active orders; falls back to backend popular_items for all-time if needed)
-    const itemMap = new Map<string, { name: string; qty: number; salesPaise: number; ordersCount: number }>();
+    const itemMap = new Map<string, { name: string; qty: number; salesPaise: number; ordersCount: number; imageUrl?: string | null }>();
     for (const o of activeOrders) {
       const seenInOrder = new Set<string>();
       for (const it of o.items ?? []) {
         const label = it.name ?? it.item_name;
         if (!label) continue;
         const linePaise = it.line_total_paise ?? (it.unit_price_paise || 0) * it.quantity;
-        const cur = itemMap.get(label) ?? { name: label, qty: 0, salesPaise: 0, ordersCount: 0 };
+        const cur = itemMap.get(label) ?? { name: label, qty: 0, salesPaise: 0, ordersCount: 0, imageUrl: it.image_url ?? null };
         cur.qty += it.quantity;
         cur.salesPaise += linePaise;
+        if (!cur.imageUrl && it.image_url) cur.imageUrl = it.image_url;
         if (!seenInOrder.has(label)) {
           cur.ordersCount += 1;
           seenInOrder.add(label);
@@ -198,6 +220,7 @@ export default function AnalyticsPage() {
           qty: p.quantity,
           salesPaise: p.sales_paise,
           ordersCount: 0,
+          imageUrl: (p as { image_url?: string | null }).image_url ?? null,
         });
       }
     }
@@ -302,6 +325,9 @@ export default function AnalyticsPage() {
           <Button variant="outline" onClick={() => void load()}>
             Refresh
           </Button>
+          <Button variant="outline" onClick={() => void downloadCsv()}>
+            Export CSV
+          </Button>
         </div>
       </div>
 
@@ -329,6 +355,7 @@ export default function AnalyticsPage() {
           <TabsTrigger value="items">Item sales</TabsTrigger>
           <TabsTrigger value="orders">Orders &amp; peak hours</TabsTrigger>
           <TabsTrigger value="payments">Payments &amp; tax</TabsTrigger>
+          <TabsTrigger value="campaigns">Campaigns &amp; growth</TabsTrigger>
         </TabsList>
 
         <TabsContent value="overview" className="space-y-4">
@@ -507,11 +534,19 @@ export default function AnalyticsPage() {
           <Card className="p-4">
             <h2 className="mb-3 font-extrabold">All item sales</h2>
             {metrics.items.length ? (
-              <Table head={["Item", "Qty sold", "Share of units", "Avg unit price", "Total revenue"]}>
+              <Table head={["", "Item", "Qty sold", "Share of units", "Avg unit price", "Total revenue"]}>
                 {metrics.items.map((it) => {
                   const share = metrics.totalUnits ? `${((it.qty / metrics.totalUnits) * 100).toFixed(1)}%` : "—";
                   return (
                     <tr key={it.name} className="border-b border-line">
+                      <td className="px-3 py-2">
+                        {it.imageUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={it.imageUrl} alt={it.name} className="h-10 w-10 rounded-lg object-cover" />
+                        ) : (
+                          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-lavender text-sm font-extrabold text-primary">{it.name.slice(0, 1)}</span>
+                        )}
+                      </td>
                       <td className="px-3 py-2 font-semibold">{it.name}</td>
                       <td className="px-3 py-2">{it.qty}</td>
                       <td className="px-3 py-2">{share}</td>
@@ -642,6 +677,79 @@ export default function AnalyticsPage() {
               )}
             </Card>
           </div>
+        </TabsContent>
+        <TabsContent value="campaigns" className="space-y-4">
+          {growth ? (
+            <>
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <Stat label="Repeat customers" value={String(growth.repeat_customers)} sub={`${(growth.repeat_rate * 100).toFixed(1)}% repeat rate`} />
+                <Stat label="Discount funded" value={inr(growth.campaigns.total_discount_funded_paise)} sub={`Restaurant ${inr(growth.discount_funding.restaurant_funded_paise)} · NahiQ ${inr(growth.discount_funding.nahiq_funded_paise)}`} />
+                <Stat label="Campaign orders" value={String(growth.campaigns.orders_generated)} sub={`${(growth.campaigns.conversion_rate * 100).toFixed(1)}% conversion`} />
+                <Stat label="Campaign revenue" value={inr(growth.campaigns.campaign_revenue_paise)} sub={`${growth.campaigns.total_redemptions} redemptions`} />
+              </div>
+              <Card className="p-4">
+                <h2 className="mb-3 font-extrabold">Offer &amp; coupon performance</h2>
+                {growth.campaigns.by_campaign.length ? (
+                  <Table head={["Campaign", "Type", "Redemptions", "Discount given", "Funded by"]}>
+                    {growth.campaigns.by_campaign.map(c => (
+                      <tr key={`${c.type}-${c.id}`} className="border-b border-line">
+                        <td className="px-3 py-2 font-semibold">{c.name}</td>
+                        <td className="px-3 py-2">{c.type}</td>
+                        <td className="px-3 py-2">{c.redemptions}</td>
+                        <td className="px-3 py-2 font-bold">{inr(c.discount_paise)}</td>
+                        <td className="px-3 py-2">{c.funding_source === "nahiq_funded" ? "NahiQ" : "Restaurant"}</td>
+                      </tr>
+                    ))}
+                  </Table>
+                ) : <Empty title="No campaign activity yet" />}
+              </Card>
+              <div className="grid gap-4 lg:grid-cols-2">
+                <Card className="p-4">
+                  <h2 className="mb-3 font-extrabold">Prep-time trend (avg minutes of items ordered)</h2>
+                  {growth.prep_time_trend.length ? (
+                    <Table head={["Date", "Avg prep (min)"]}>
+                      {growth.prep_time_trend.slice(-14).map(p => (
+                        <tr key={p.date} className="border-b border-line">
+                          <td className="px-3 py-2">{p.date}</td>
+                          <td className="px-3 py-2 font-bold">{p.avg_prep_minutes}</td>
+                        </tr>
+                      ))}
+                    </Table>
+                  ) : <Empty title="No prep data yet" />}
+                </Card>
+                <Card className="p-4">
+                  <h2 className="mb-3 font-extrabold">Zone performance</h2>
+                  {growth.zone_performance.length ? (
+                    <Table head={["Zone", "Orders", "Revenue"]}>
+                      {growth.zone_performance.map(z => (
+                        <tr key={z.zone_id} className="border-b border-line">
+                          <td className="px-3 py-2 font-semibold">{z.zone_name}</td>
+                          <td className="px-3 py-2">{z.orders}</td>
+                          <td className="px-3 py-2 font-bold">{inr(z.revenue_paise)}</td>
+                        </tr>
+                      ))}
+                    </Table>
+                  ) : <Empty title="No zones mapped" hint="Map this restaurant to zones from Kitchen & Pickup." />}
+                </Card>
+              </div>
+              <Card className="p-4">
+                <h2 className="mb-3 font-extrabold">Advertising performance (real events)</h2>
+                {growth.ads.length ? (
+                  <Table head={["Campaign", "Status", "Impressions", "Clicks", "Menu visits"]}>
+                    {growth.ads.map(a => (
+                      <tr key={a.id} className="border-b border-line">
+                        <td className="px-3 py-2 font-semibold">{a.package_code}</td>
+                        <td className="px-3 py-2">{a.status}{a.is_live ? " · LIVE" : ""}</td>
+                        <td className="px-3 py-2">{a.impressions}</td>
+                        <td className="px-3 py-2">{a.clicks}</td>
+                        <td className="px-3 py-2">{a.menu_visits}</td>
+                      </tr>
+                    ))}
+                  </Table>
+                ) : <Empty title="No ad campaigns yet" hint="Create one from the Advertising page." />}
+              </Card>
+            </>
+          ) : <Empty title="Growth analytics unavailable" hint="Try refreshing." />}
         </TabsContent>
       </Tabs>
     </div>

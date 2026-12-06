@@ -1,5 +1,5 @@
 import React from "react";
-import { FlatList, Pressable, Text, View } from "react-native";
+import { FlatList, Image, Pressable, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { orderStatusMeta } from "@nahiq/design-system";
@@ -38,6 +38,7 @@ export default function OrdersScreen() {
 
   const renderOrder = (o: (typeof orders)[number]) => {
     const meta = orderStatusMeta[o.status] ?? { label: o.status, color: C.textSecondary };
+    const thumbs = (o.items ?? []).filter((it) => it.image_url).slice(0, 3);
     return (
       <Pressable
         key={o.id}
@@ -49,6 +50,23 @@ export default function OrdersScreen() {
           <Text style={{ fontWeight: "700", color: meta.color, fontSize: 13 }}>{meta.label}</Text>
         </View>
         <Text style={{ color: C.textSecondary, fontSize: 13, marginTop: 4 }}>{timeAgo(o.created_at)}</Text>
+        {thumbs.length > 0 ? (
+          <View style={{ flexDirection: "row", gap: 6, marginTop: 10 }}>
+            {thumbs.map((it) => (
+              <Image key={String(it.menu_item_id ?? it.name)} source={{ uri: it.image_url! }} style={{ width: 44, height: 44, borderRadius: 10 }} />
+            ))}
+            {(o.items ?? []).length > thumbs.length ? (
+              <View style={{ width: 44, height: 44, borderRadius: 10, backgroundColor: "#F3E8FF", alignItems: "center", justifyContent: "center" }}>
+                <Text style={{ fontSize: 12, fontWeight: "800", color: C.primaryPurple }}>+{(o.items ?? []).length - thumbs.length}</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+        {(o.items ?? []).length > 0 ? (
+          <Text style={{ fontSize: 13, color: C.text, marginTop: 8 }} numberOfLines={1}>
+            {(o.items ?? []).map((it) => `${it.quantity} × ${it.name ?? it.item_name}`).join(" · ")}
+          </Text>
+        ) : null}
         <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 8 }}>
           <Text style={{ fontSize: 13, color: C.textSecondary }}>Total</Text>
           <Text style={{ fontWeight: "700", color: C.text }}>{inr(o.total_paise)}</Text>
