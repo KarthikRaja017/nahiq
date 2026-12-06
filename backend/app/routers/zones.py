@@ -14,8 +14,9 @@ from app.core.database import get_db
 from app.core.deps import (SUPER_ADMIN, can_access_restaurant,
                            get_current_user, require_restaurant_access)
 from app.models import (KitchenCapacity, PrepTimeRule, Restaurant,
-                        RestaurantZone, User, Zone)
-from app.schemas import KitchenCapacityIn, PrepTimeRuleIn, ZoneIn, ZoneUpdate
+                        RestaurantZone, User, Zone, ZonePickupPoint)
+from app.schemas import (KitchenCapacityIn, PrepTimeRuleIn, ZoneIn,
+                         ZonePickupPointIn, ZonePickupPointUpdate, ZoneUpdate)
 
 router = APIRouter(tags=["zones"])
 
@@ -25,12 +26,32 @@ def _slug(name: str) -> str:
     return slug or "zone"
 
 
-def _zone_out(z: Zone) -> dict:
+def _pickup_point_out(p: ZonePickupPoint) -> dict:
+    return {"id": p.id, "zone_id": p.zone_id, "name": p.name,
+            "latitude": p.latitude, "longitude": p.longitude,
+            "instructions": p.instructions, "sort_order": p.sort_order,
+            "is_active": p.is_active}
+
+
+def _zone_pickup_points(db, zid: str):
+    """Structured pickup points (Phase 3 table) take precedence; fall back
+    to the legacy JSON pickup_points column."""
+    rows = (db.query(ZonePickupPoint).filter_by(zone_id=zid, is_active=True)
+            .order_by(ZonePickupPoint.sort_order, ZonePickupPoint.id).all())
+    if rows:
+        return [_pickup_point_out(p) for p in rows]
+    return None
+
+
+def _zone_out(z: Zone, db=None) -> dict:
+    points = _zone_pickup_points(db, z.id) if db is not None else None
     return {"id": z.id, "name": z.name, "slug": z.slug, "type": z.type,
             "city": z.city, "area": z.area, "latitude": z.latitude,
             "longitude": z.longitude,
-            "pickup_points": json.loads(z.pickup_points) if z.pickup_points else None,
+            "pickup_points": points if points is not None
+                else (json.loads(z.pickup_points) if z.pickup_points else None),
             "operating_rules": json.loads(z.operating_rules) if z.operating_rules else None,
+            "banner_image_url": z.banner_image_url,
             "is_active": z.is_active}
 
 
@@ -48,7 +69,7 @@ def list_zones(city: str | None = None, type: str | None = None,
         query = query.filter(Zone.city.ilike(f"%{city}%"))
     if type:
         query = query.filter_by(type=type)
-    return [_zone_out(z) for z in query.order_by(Zone.name).all()]
+    return [_zone_out(z, db) for z in query.order_by(Zone.name).all()]
 
 
 @router.get("/zones/{zid}")
@@ -56,7 +77,7 @@ def get_zone(zid: str, db: Session = Depends(get_db)):
     z = db.get(Zone, zid)
     if not z:
         raise HTTPException(status_code=404, detail="Zone not found")
-    d = _zone_out(z)
+    d = _zone_out(z, db)
     d["restaurants"] = [rz.restaurant_id for rz in
                         db.query(RestaurantZone).filter_by(zone_id=zid).all()]
     return d
@@ -73,11 +94,12 @@ def create_zone(data: ZoneIn, user: User = Depends(get_current_user),
              area=data.area, latitude=data.latitude, longitude=data.longitude,
              pickup_points=json.dumps(data.pickup_points) if data.pickup_points is not None else None,
              operating_rules=json.dumps(data.operating_rules) if data.operating_rules is not None else None,
+             banner_image_url=data.banner_image_url,
              is_active=data.is_active)
     db.add(z)
     db.commit()
     db.refresh(z)
-    return _zone_out(z)
+    return _zone_out(z, db)
 
 
 @router.patch("/zones/{zid}")
@@ -94,7 +116,76 @@ def update_zone(zid: str, data: ZoneUpdate, user: User = Depends(get_current_use
             setattr(z, k, v)
     db.commit()
     db.refresh(z)
-    return _zone_out(z)
+    return _zone_out(z, db)
+
+
+@router.get("/zones/{zid}/offers")
+def zone_offers(zid: str, db: Session = Depends(get_db)):
+    """Zone-specific offers/promotions (offers whose zone_ids include this zone)."""
+    from app.services.offers import _json_ids, offer_is_live, offer_out
+    z = db.get(Zone, zid)
+    if not z:
+        raise HTTPException(status_code=404, detail="Zone not found")
+    from app.models import Offer
+    out = []
+    for o in db.query(Offer).filter_by(is_active=True).all():
+        if zid in _json_ids(o.zone_ids) and offer_is_live(o):
+            out.append(offer_out(o))
+    return out
+
+
+# ---------- Phase 3: structured pickup points ----------
+
+@router.get("/zones/{zid}/pickup-points")
+def list_pickup_points(zid: str, db: Session = Depends(get_db)):
+    z = db.get(Zone, zid)
+    if not z:
+        raise HTTPException(status_code=404, detail="Zone not found")
+    rows = (db.query(ZonePickupPoint).filter_by(zone_id=zid)
+            .order_by(ZonePickupPoint.sort_order, ZonePickupPoint.id).all())
+    return [_pickup_point_out(p) for p in rows]
+
+
+@router.post("/zones/{zid}/pickup-points", status_code=201)
+def create_pickup_point(zid: str, data: ZonePickupPointIn,
+                        user: User = Depends(get_current_user),
+                        db: Session = Depends(get_db)):
+    _require_zone_manager(user)
+    z = db.get(Zone, zid)
+    if not z:
+        raise HTTPException(status_code=404, detail="Zone not found")
+    p = ZonePickupPoint(zone_id=zid, **data.model_dump())
+    db.add(p)
+    db.commit()
+    db.refresh(p)
+    return _pickup_point_out(p)
+
+
+@router.patch("/zones/{zid}/pickup-points/{pid}")
+def update_pickup_point(zid: str, pid: str, data: ZonePickupPointUpdate,
+                        user: User = Depends(get_current_user),
+                        db: Session = Depends(get_db)):
+    _require_zone_manager(user)
+    p = db.get(ZonePickupPoint, pid)
+    if not p or p.zone_id != zid:
+        raise HTTPException(status_code=404, detail="Pickup point not found")
+    for k, v in data.model_dump(exclude_unset=True).items():
+        setattr(p, k, v)
+    db.commit()
+    db.refresh(p)
+    return _pickup_point_out(p)
+
+
+@router.delete("/zones/{zid}/pickup-points/{pid}")
+def delete_pickup_point(zid: str, pid: str, user: User = Depends(get_current_user),
+                        db: Session = Depends(get_db)):
+    _require_zone_manager(user)
+    p = db.get(ZonePickupPoint, pid)
+    if not p or p.zone_id != zid:
+        raise HTTPException(status_code=404, detail="Pickup point not found")
+    db.delete(p)
+    db.commit()
+    return {"deleted": True, "id": pid}
 
 
 @router.post("/zones/{zid}/restaurants/{rid}", status_code=201)
@@ -145,7 +236,11 @@ def _capacity_out(c: KitchenCapacity | None, rid: int) -> dict:
             "staff_count": c.staff_count if c else 2,
             "counter_count": c.counter_count if c else 1,
             "busy_mode": c.busy_mode if c else False,
-            "ordering_paused": c.ordering_paused if c else False}
+            "ordering_paused": c.ordering_paused if c else False,
+            "throughput_prep_minutes_per_staff_15min":
+                c.throughput_prep_minutes_per_staff_15min if c else 30,
+            "busy_reason": c.busy_reason if c else None,
+            "pause_message": c.pause_message if c else None}
 
 
 @router.get("/restaurants/{rid}/kitchen-capacity")
@@ -177,6 +272,21 @@ def put_kitchen_capacity(rid: int, data: KitchenCapacityIn,
     db.commit()
     db.refresh(c)
     return _capacity_out(c, rid)
+
+
+@router.get("/restaurants/{rid}/kitchen-capacity/live")
+def get_live_kitchen_capacity(rid: int, buckets: int = 8,
+                              user: User = Depends(get_current_user),
+                              db: Session = Depends(get_db)):
+    """Phase 3 live capacity view for the restaurant dashboard: current
+    load per 15-min bucket, queue, busy-mode toggle state + reason, pause
+    message. Restaurant-scoped."""
+    require_restaurant_access(rid, user, db)
+    r = db.get(Restaurant, rid)
+    if not r:
+        raise HTTPException(status_code=404, detail="Restaurant not found")
+    from app.services import capacity as _cap
+    return _cap.live_capacity(db, r, buckets=max(1, min(buckets, 24)))
 
 
 @router.get("/restaurants/{rid}/prep-time-rules")

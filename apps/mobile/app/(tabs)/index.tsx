@@ -32,6 +32,9 @@ export default function Home() {
   const recentlyViewed = usePreferences((s) => s.recentlyViewedIds);
   const [cuisine, setCuisine] = useState<string | null>(null);
   const [zoneId, setZoneId] = useState<string | null>(null);
+  // Phase 3 Break-Time Ordering: 15/30/45/60 min; null = no break filter.
+  const [breakMinutes, setBreakMinutes] = useState<number | null>(null);
+  const [fitsBreakOnly, setFitsBreakOnly] = useState(false);
 
   const geoCoords = useLocation((s) => s.coords);
   const geoLabel = useLocation((s) => s.label);
@@ -51,12 +54,32 @@ export default function Home() {
   const zones = zonesQuery.data ?? [];
 
   const nearbyQuery = useQuery({
-    queryKey: ["nearby", geoCoords?.latitude, geoCoords?.longitude, radius, zoneId],
+    queryKey: ["nearby", geoCoords?.latitude, geoCoords?.longitude, radius, zoneId, breakMinutes],
     queryFn: () =>
-      api.nearbyRestaurants(geoCoords!.latitude, geoCoords!.longitude, radius, zoneId ?? undefined),
+      api.nearbyRestaurants(geoCoords!.latitude, geoCoords!.longitude, radius, zoneId ?? undefined, breakMinutes ?? undefined),
     enabled: geoCoords !== null,
   });
-  const nearby = nearbyQuery.data?.restaurants ?? [];
+  const nearby = useMemo(() => {
+    const list = nearbyQuery.data?.restaurants ?? [];
+    if (breakMinutes && fitsBreakOnly) return list.filter((r) => r.break_fit?.fits);
+    return list;
+  }, [nearbyQuery.data, breakMinutes, fitsBreakOnly]);
+  // Phase 3 — personalised promotions from real order history.
+  const personalisedQuery = useQuery({
+    queryKey: ["recommendations", "personalised"],
+    queryFn: () => api.personalisedRecommendations(),
+    enabled: user !== null,
+    staleTime: 60_000,
+  });
+  const personalised = personalisedQuery.data;
+  // Phase 3 — selected zone detail: pickup points + operating rules.
+  const zoneDetailQuery = useQuery({
+    queryKey: ["zone", zoneId],
+    queryFn: () => api.getZone(zoneId!),
+    enabled: zoneId !== null,
+    staleTime: 60_000,
+  });
+  const zoneDetail = zoneDetailQuery.data;
 
   const query = useQuery({
     queryKey: ["restaurants", location.city, cuisine, zoneId],
@@ -199,6 +222,43 @@ export default function Home() {
               <Chip key={z.id} label={z.name} selected={zoneId === z.id} onPress={() => setZoneId(zoneId === z.id ? null : z.id)} />
             ))}
           </ScrollView>
+        ) : null}
+        {/* Phase 3 — Break-Time Ordering: pick your break, see only what fits. */}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 12, flexWrap: "wrap" }}>
+          <Text style={{ fontSize: 13, fontWeight: "700", color: C.text }}>My break:</Text>
+          {[15, 30, 45, 60].map((m) => (
+            <Chip key={m} label={`${m} min`} selected={breakMinutes === m} onPress={() => { setBreakMinutes(breakMinutes === m ? null : m); setFitsBreakOnly(false); }} />
+          ))}
+          {breakMinutes ? (
+            <Chip label="Fits my break only" selected={fitsBreakOnly} onPress={() => setFitsBreakOnly(!fitsBreakOnly)} />
+          ) : null}
+        </View>
+        {breakMinutes && nearbyQuery.data ? (
+          <Text style={{ fontSize: 12, color: C.textSecondary, paddingTop: 6 }}>
+            {nearby.filter((r) => r.break_fit?.fits).length} of {nearbyQuery.data.restaurants.length} nearby restaurants fit your {breakMinutes}-min break.
+          </Text>
+        ) : null}
+        {selectedZone && zoneDetail ? (
+          <View style={{ backgroundColor: C.lavender, borderRadius: 14, padding: 12, marginTop: 12 }}>
+            <Text style={{ fontSize: 13, fontWeight: "800", color: C.primaryPurple }}>{selectedZone.name}</Text>
+            {(() => {
+              const rules = zoneDetail.operating_rules as Record<string, unknown> | undefined;
+              const points = Array.isArray(zoneDetail.pickup_points) ? (zoneDetail.pickup_points as { name: string; instructions?: string | null }[]) : [];
+              return (
+                <>
+                  {rules?.hours ? <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 4 }}>Hours: {String(rules.hours)}</Text> : null}
+                  {points.length > 0 ? (
+                    <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 4 }}>
+                      Pickup points: {points.map((p) => p.name).join(" · ")}
+                    </Text>
+                  ) : null}
+                  {points.map((p) => p.instructions ? (
+                    <Text key={p.name} style={{ fontSize: 12, color: C.textSecondary }}>{p.name}: {p.instructions}</Text>
+                  ) : null)}
+                </>
+              );
+            })()}
+          </View>
         ) : null}
       </View>
 
@@ -353,6 +413,26 @@ export default function Home() {
           </View>
         ) : null}
 
+        {/* Phase 3 — personalised promotions, computed from your real order history. */}
+        {personalised && personalised.offers.length > 0 ? (
+          <View style={{ marginBottom: 18 }}>
+            <SectionHeader title={personalised.headline} />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingTop: 12 }}>
+              {personalised.offers.slice(0, 8).map((o) => {
+                const deal = o.discount_type === "percent" ? `${o.discount_value}% off` : o.discount_type === "fixed" ? `${inr(o.discount_value)} off` : o.discount_type === "bogo" ? `Buy ${o.buy_quantity ?? 1} get ${o.free_quantity ?? 1} free` : "Free item";
+                return (
+                  <Pressable key={o.id} onPress={() => o.restaurant_id && router.push(`/restaurant/${o.restaurant_id}`)}
+                    style={{ width: 220, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 14, backgroundColor: "#F5F0FF" }}>
+                    <Text style={{ fontSize: 11, fontWeight: "800", color: C.primaryPurple }}>{o.reason}</Text>
+                    <Text style={{ fontSize: 15, fontWeight: "800", color: C.text, marginTop: 4 }}>{deal}</Text>
+                    <Text style={{ fontSize: 13, fontWeight: "700", color: C.text, marginTop: 2 }} numberOfLines={1}>{o.name}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
+
         {/* Near you */}
         <View style={{ marginBottom: 12 }}>
           <SectionHeader
@@ -381,7 +461,8 @@ export default function Home() {
               </Text>
             ) : (
               nearby.slice(0, 5).map((r) => (
-                <RestaurantCard key={r.id} restaurant={r} distanceKm={r.distance_km} etaMinutes={r.eta_minutes} />
+                <RestaurantCard key={r.id} restaurant={r} distanceKm={r.distance_km} etaMinutes={r.eta_minutes}
+                  breakFitLabel={breakMinutes && r.break_fit ? (r.break_fit.fits ? r.break_fit.fit_label : undefined) : undefined} />
               ))
             )}
           </>

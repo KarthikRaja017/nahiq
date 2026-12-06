@@ -1,7 +1,7 @@
 "use client";
 export const dynamic = "force-dynamic";
 import { useCallback, useEffect, useState } from "react";
-import { authedApi, errMsg, type AdCampaign, type AdPackage } from "@/lib/api";
+import { authedApi, errMsg, type AdCampaign, type AdPackage, type CampaignAnalytics } from "@/lib/api";
 import { inr } from "@/lib/format";
 import { Button, Card, Empty, ErrorBox, Input, Label, Select, Spinner, Table } from "@/components/ui";
 
@@ -13,12 +13,13 @@ export default function AdsPage() {
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState<Record<number, string>>({});
   const [pkgEdit, setPkgEdit] = useState({ code: "featured", price_paise: "", duration_days: "" });
+  const [platform, setPlatform] = useState<{ campaigns: CampaignAnalytics[]; totals: Record<string, number>; attribution_rule: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [camps, pkgs] = await Promise.all([authedApi().adminListAds(), authedApi().listAdPackages()]);
-      setCampaigns(camps); setPackages(pkgs); setError("");
+      const [camps, pkgs, plat] = await Promise.all([authedApi().adminListAds(), authedApi().listAdPackages(), authedApi().adminCampaignAnalytics().catch(() => null)]);
+      setCampaigns(camps); setPackages(pkgs); setPlatform(plat); setError("");
     } catch (e) { setError(errMsg(e)); } finally { setLoading(false); }
   }, []);
 
@@ -51,6 +52,35 @@ export default function AdsPage() {
       <h1 className="text-2xl font-extrabold">Ad Management</h1>
       <p className="text-sm text-muted">No campaign goes live without approval here. Approved campaigns appear on Home and Explore labelled “Sponsored”. Performance numbers are real events recorded from the mobile app.</p>
       {error && <ErrorBox message={error} onRetry={() => void load()} />}
+
+      {platform ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Card className="p-4"><p className="text-sm text-muted">Campaigns</p><p className="text-xl font-extrabold">{platform.totals.campaigns}</p></Card>
+          <Card className="p-4"><p className="text-sm text-muted">Impressions / Clicks</p><p className="text-xl font-extrabold">{platform.totals.impressions} / {platform.totals.clicks}</p></Card>
+          <Card className="p-4"><p className="text-sm text-muted">Attributed orders</p><p className="text-xl font-extrabold">{platform.totals.attributed_orders}</p></Card>
+          <Card className="p-4"><p className="text-sm text-muted">Attributed revenue / Spend</p><p className="text-xl font-extrabold">{inr(platform.totals.attributed_revenue_paise)} / {inr(platform.totals.spend_paise)}</p></Card>
+        </div>
+      ) : null}
+      {platform ? (
+        <Card className="p-4">
+          <h2 className="font-extrabold">Performance across restaurants</h2>
+          <p className="mt-1 text-xs text-muted">{platform.attribution_rule}</p>
+          {platform.campaigns.length ? (
+            <Table head={["Campaign", "Restaurant", "CTR", "Attributed orders", "Revenue", "Spend"]}>
+              {platform.campaigns.map(a => (
+                <tr key={a.campaign_id} className="border-b border-line">
+                  <td className="px-3 py-2 font-bold">{a.package_name}</td>
+                  <td className="px-3 py-2">#{a.restaurant_id}</td>
+                  <td className="px-3 py-2">{a.ctr_percent}% ({a.clicks}/{a.impressions})</td>
+                  <td className="px-3 py-2">{a.attributed_orders}</td>
+                  <td className="px-3 py-2">{inr(a.attributed_revenue_paise)}</td>
+                  <td className="px-3 py-2">{inr(a.spend_paise)}</td>
+                </tr>
+              ))}
+            </Table>
+          ) : <p className="mt-2 text-sm text-muted">No campaigns yet.</p>}
+        </Card>
+      ) : null}
 
       <Card className="p-4">
         <h2 className="font-extrabold">Pending approval ({pending.length})</h2>

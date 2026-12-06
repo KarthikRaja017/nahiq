@@ -39,6 +39,44 @@ def _eligible_lines(offer: Offer, lines: list[dict]) -> list[dict]:
     return out
 
 
+def _last_order_at(db: Session, user_id: int | None):
+    """Most recent non-cancelled order for the customer (or None)."""
+    if user_id is None:
+        return None
+    return (db.query(Order).filter_by(user_id=user_id)
+            .filter(Order.status.notin_(["CANCELLED", "REJECTED"]))
+            .order_by(Order.created_at.desc()).first())
+
+
+def days_since_last_order(db: Session, user_id: int | None) -> int | None:
+    last = _last_order_at(db, user_id)
+    if not last or not last.created_at:
+        return None
+    created = last.created_at
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - created).days
+
+
+def user_is_target_eligible(db: Session, offer: Offer, user_id: int | None) -> bool:
+    """Phase 3 targeted audience (enforced server-side, in validate_offer
+    and in recommendations surfacing):
+      all      — everyone.
+      lapsed   — has ordered before AND last order >= min_inactive_days ago.
+      inactive — no (non-cancelled) order in the last min_inactive_days
+                 (includes customers who never ordered)."""
+    audience = getattr(offer, "target_audience", None) or "all"
+    if audience == "all":
+        return True
+    min_days = getattr(offer, "min_inactive_days", 14) or 14
+    days = days_since_last_order(db, user_id)
+    if audience == "lapsed":
+        return days is not None and days >= min_days
+    if audience == "inactive":
+        return days is None or days >= min_days
+    return True
+
+
 def _is_first_order(db: Session, user_id: int | None) -> bool:
     if user_id is None:
         return False
@@ -129,6 +167,12 @@ def validate_offer(db: Session, offer_id: int, restaurant_id: int | None,
         raise HTTPException(status_code=400, detail="This offer is only for first orders")
     if offer.customer_eligibility == "returning" and _is_first_order(db, user_id):
         raise HTTPException(status_code=400, detail="This offer is only for returning customers")
+    if not user_is_target_eligible(db, offer, user_id):
+        audience = getattr(offer, "target_audience", "all")
+        raise HTTPException(
+            status_code=400,
+            detail=(f"This promotion is for {audience} customers "
+                    f"(inactive for at least {getattr(offer, 'min_inactive_days', 14)} days)"))
     outlet_ids = _json_ids(offer.outlet_ids)
     if outlet_ids and (outlet_id is None or str(outlet_id) not in outlet_ids):
         raise HTTPException(status_code=400, detail="This offer is not valid for the selected outlet")
@@ -166,6 +210,8 @@ def offer_out(offer: Offer) -> dict:
         "outlet_ids": _json_ids(offer.outlet_ids),
         "zone_ids": _json_ids(offer.zone_ids),
         "customer_eligibility": offer.customer_eligibility,
+        "target_audience": getattr(offer, "target_audience", "all"),
+        "min_inactive_days": getattr(offer, "min_inactive_days", 14),
         "valid_from": offer.valid_from.isoformat() if offer.valid_from else None,
         "valid_until": offer.valid_until.isoformat() if offer.valid_until else None,
         "funding_source": offer.funding_source, "image_url": offer.image_url,

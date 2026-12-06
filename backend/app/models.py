@@ -377,6 +377,8 @@ class Order(Base, TimestampMixin):
     # Phase 1 — Quick Pickup (default, no slot) vs scheduled pickup.
     pickup_mode = Column(String(20), default="quick", nullable=False)
     scheduled_pickup_at = Column(DateTime)
+    # Phase 3 campaign attribution (server-set only, see services/advertising).
+    attributed_campaign_id = Column(Integer, ForeignKey("ad_campaigns.id", ondelete="SET NULL"))
     deleted_at = Column(DateTime)
     __table_args__ = (UniqueConstraint("user_id", "idempotency_key", name="uq_orders_user_idempotency"),
                       Index("ix_orders_restaurant_status", "restaurant_id", "status"))
@@ -797,8 +799,9 @@ class Zone(Base, TimestampMixin):
     area = Column(String(100))
     latitude = Column(Float)
     longitude = Column(Float)
-    pickup_points = Column(Text)  # JSON string
+    pickup_points = Column(Text)  # JSON string (legacy; zone_pickup_points table is canonical in Phase 3)
     operating_rules = Column(Text)  # JSON string
+    banner_image_url = Column(String(500))
     is_active = Column(Boolean, default=True, nullable=False)
 
 
@@ -820,6 +823,11 @@ class KitchenCapacity(Base, TimestampMixin):
     counter_count = Column(Integer, default=1, nullable=False)
     busy_mode = Column(Boolean, default=False, nullable=False)
     ordering_paused = Column(Boolean, default=False, nullable=False)
+    # Phase 3: prep-minutes throughput per staff member per 15-min bucket
+    # (capacity engine) + human-readable reasons shown to customers.
+    throughput_prep_minutes_per_staff_15min = Column(Integer, default=30, nullable=False)
+    busy_reason = Column(Text)
+    pause_message = Column(Text)
 
 
 class PrepTimeRule(Base, TimestampMixin):
@@ -904,6 +912,9 @@ class Offer(Base, TimestampMixin):
     funding_source = Column(String(20), default="restaurant_funded", nullable=False)
     image_url = Column(String(500))
     is_active = Column(Boolean, default=True, nullable=False)
+    # Phase 3 targeted promotions: all|lapsed|inactive + min_inactive_days.
+    target_audience = Column(String(20), default="all", nullable=False)
+    min_inactive_days = Column(Integer, default=14, nullable=False)
     created_by = Column(Integer, ForeignKey("users.id"))
 
 
@@ -982,3 +993,44 @@ class CustomerFavouriteItem(Base, TimestampMixin):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     menu_item_id = Column(Integer, ForeignKey("menu_items.id", ondelete="CASCADE"), nullable=False, index=True)
     __table_args__ = (UniqueConstraint("user_id", "menu_item_id", name="uq_fav_items_user_item"),)
+
+
+# ---------- Phase 3 (Differentiation) — db/migrations/014_phase3.sql ----------
+
+class ZonePickupPoint(Base, TimestampMixin):
+    """Named pickup point inside a zone, e.g. "Gate 2 food court"."""
+    __tablename__ = "zone_pickup_points"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    zone_id = Column(String(36), ForeignKey("zones.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    latitude = Column(Float)
+    longitude = Column(Float)
+    instructions = Column(Text)
+    sort_order = Column(Integer, default=0, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+
+class GroupOrder(Base, TimestampMixin):
+    """Shared order: OPEN -> LOCKED (organiser checks out) -> normal order flow.
+    View is public via token; adding requires login; organiser pays once."""
+    __tablename__ = "group_orders"
+    id = Column(Integer, primary_key=True)
+    token = Column(String(64), unique=True, nullable=False, index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    organiser_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(255))
+    deadline_at = Column(DateTime, nullable=False)
+    status = Column(String(20), default="OPEN", nullable=False)  # OPEN|LOCKED|CANCELLED
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="SET NULL"))
+
+
+class GroupOrderItem(Base, TimestampMixin):
+    __tablename__ = "group_order_items"
+    id = Column(Integer, primary_key=True)
+    group_order_id = Column(Integer, ForeignKey("group_orders.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    menu_item_id = Column(Integer, ForeignKey("menu_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    item_name_snapshot = Column(String(255), nullable=False)
+    unit_price_paise = Column(Integer, nullable=False)  # price at add time; checkout re-prices
+    quantity = Column(Integer, default=1, nullable=False)
+    customisations = Column(Text)  # JSON string

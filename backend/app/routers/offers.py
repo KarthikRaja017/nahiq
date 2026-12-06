@@ -58,6 +58,7 @@ def create_offer(data: OfferCreate, user: User = Depends(get_current_user),
         free_item_id=data.free_item_id, product_ids=_dump_ids(data.product_ids),
         category_ids=_dump_ids(data.category_ids), outlet_ids=_dump_ids(data.outlet_ids),
         zone_ids=_dump_ids(data.zone_ids), customer_eligibility=data.customer_eligibility,
+        target_audience=data.target_audience, min_inactive_days=data.min_inactive_days,
         valid_from=data.valid_from, valid_until=data.valid_until,
         funding_source=data.funding_source, image_url=data.image_url,
         created_by=user.id)

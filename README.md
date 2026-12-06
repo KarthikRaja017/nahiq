@@ -361,8 +361,10 @@ cd ..\mobile;          npx tsc --noEmit
 
 ## Verified (2026-12-06)
 
-- Backend `pytest`: **121 passed** (100 Phase 1 + 21 Phase 2), verified 2026-12-06 after
-  fixing 7 bugs found during verification (READY-transition `order_number` AttributeError,
+- Phase 3 (Differentiation, 2026-12-06): break-time ordering, advanced kitchen capacity buckets,
+  group ordering, advanced zones, personalised promotions, campaign analytics — see
+  `docs/milestones.md`. Backend `pytest`: **136 passed** (121 + 15 new Phase 3).
+- Phase 2 verification (2026-12-06) fixed 7 bugs (READY-transition `order_number` AttributeError,
   ad-package seeding never committing, ad-event singular/plural count mapping, two Phase 2
   test bugs, one unverified-restaurant test setup, and three frontend type errors).
 - `npm run build` passes for website, restaurant and admin; mobile `npx tsc --noEmit` clean.

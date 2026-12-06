@@ -17,6 +17,8 @@ from app.models import (Cart, ItemAddon, ItemVariant, MenuItem, Order, OrderItem
                         PickupPass, PickupReservation, PickupToken,
                         PickupVerification, Restaurant,
                         ScheduledPickupReservation)
+from app.services import advertising as advertising_service
+from app.services import capacity as capacity_engine
 from app.services import customisation as customisation_engine
 from app.services import pickup_service
 from app.services import ready_time
@@ -372,6 +374,11 @@ def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
         if not ready_time.scheduled_window_has_capacity(db, restaurant, scheduled_at):
             raise HTTPException(status_code=409,
                                 detail="That pickup window is full — please choose another time")
+        # Phase 3: prep-minutes bucket check (concurrent-prep limit, not
+        # just order count) — refused with the reason, never silently.
+        capacity_engine.check_bucket_or_raise(
+            db, restaurant_id, scheduled_at,
+            capacity_engine.raw_items_prep_load(db, restaurant_id, raw_items))
     else:
         estimate = ready_time.estimate_ready_time(
             db, restaurant, [{"menu_item_id": r["menu_item_id"], "quantity": r["quantity"]}
@@ -395,6 +402,10 @@ def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
                   gst_paise=gst, total_paise=total, idempotency_key=idempotency_key)
     db.add(order)
     db.flush()
+    # Phase 3 campaign attribution (honest rule): only when this customer
+    # interacted with a campaign today, before this order.
+    order.attributed_campaign_id = advertising_service.attribute_campaign_for_order(
+        db, user.id)
     for item, raw, unit_price, line_total, normalised, snapshots in lines:
         oi = OrderItem(order_id=order.id, menu_item_id=item.id,
                        item_name_snapshot=item.name, unit_price_paise=unit_price,

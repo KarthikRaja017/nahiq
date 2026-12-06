@@ -1,7 +1,7 @@
 "use client";
 export const dynamic = "force-dynamic";
 import { useCallback, useEffect, useState } from "react";
-import { authedApi, errMsg, type AdCampaign, type AdPackage, type Zone } from "@/lib/api";
+import { authedApi, errMsg, type AdCampaign, type AdPackage, type CampaignAnalytics, type Zone } from "@/lib/api";
 import { restaurantId } from "@/lib/orders";
 import { inr } from "@/lib/format";
 import { Button, Card, Empty, ErrorBox, Input, Label, Select, Spinner, Table } from "@/components/ui";
@@ -16,6 +16,9 @@ export default function AdvertisingPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ package_code: "featured", zone_id: "", starts_at: "", creative_url: "" });
+  const [analyticsId, setAnalyticsId] = useState<number | null>(null);
+  const [analytics, setAnalytics] = useState<CampaignAnalytics | null>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
 
   const load = useCallback(async (id: string) => {
     setLoading(true);
@@ -53,6 +56,12 @@ export default function AdvertisingPage() {
       setForm({ package_code: "featured", zone_id: "", starts_at: "", creative_url: "" });
       void load(rid);
     } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  }
+
+  async function showAnalytics(id: number) {
+    setAnalyticsId(id); setAnalyticsLoading(true); setAnalytics(null);
+    try { setAnalytics(await authedApi().campaignAnalytics(id)); }
+    catch (e) { setError(errMsg(e)); } finally { setAnalyticsLoading(false); }
   }
 
   async function cancel(id: number) {
@@ -106,13 +115,51 @@ export default function AdvertisingPage() {
                 <td className="px-3 py-2">{c.impressions}</td>
                 <td className="px-3 py-2">{c.clicks}</td>
                 <td className="px-3 py-2">{c.menu_visits}</td>
-                <td className="px-3 py-2">{["pending_approval", "approved", "active"].includes(c.status) ? <Button variant="outline" className="px-2 py-1 text-xs" onClick={() => void cancel(c.id)}>Cancel</Button> : null}</td>
+                <td className="px-3 py-2"><div className="flex gap-2"><Button variant="outline" className="px-2 py-1 text-xs" onClick={() => void showAnalytics(c.id)}>Analytics</Button>{["pending_approval", "approved", "active"].includes(c.status) ? <Button variant="outline" className="px-2 py-1 text-xs" onClick={() => void cancel(c.id)}>Cancel</Button> : null}</div></td>
               </tr>
             ))}
           </Table>
           <p className="mt-2 text-xs text-muted">Impressions, clicks and menu visits are real events recorded from the mobile app — never estimated or fabricated.</p>
         </Card>
       ) : <Empty title="No campaigns yet" hint="Pick a package above and submit your first campaign for approval." />}
+
+      {analyticsId !== null ? (
+        <Card className="p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-extrabold">Campaign #{analyticsId} — performance</h2>
+            <Button variant="outline" className="px-2 py-1 text-xs" onClick={() => { setAnalyticsId(null); setAnalytics(null); }}>Close</Button>
+          </div>
+          {analyticsLoading ? <Spinner /> : analytics ? (
+            <>
+              <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <div><p className="text-sm text-muted">Impressions</p><p className="text-xl font-extrabold">{analytics.impressions}</p></div>
+                <div><p className="text-sm text-muted">Clicks (CTR {analytics.ctr_percent}%)</p><p className="text-xl font-extrabold">{analytics.clicks}</p></div>
+                <div><p className="text-sm text-muted">Menu visits</p><p className="text-xl font-extrabold">{analytics.menu_visits}</p></div>
+                <div><p className="text-sm text-muted">Attributed orders</p><p className="text-xl font-extrabold">{analytics.attributed_orders}</p></div>
+                <div><p className="text-sm text-muted">Attributed revenue</p><p className="text-xl font-extrabold">{inr(analytics.attributed_revenue_paise)}</p></div>
+                <div><p className="text-sm text-muted">Spend</p><p className="text-xl font-extrabold">{inr(analytics.spend_paise)}</p></div>
+                <div><p className="text-sm text-muted">Revenue per ₹ spent</p><p className="text-xl font-extrabold">{analytics.revenue_per_rupee_spent ?? "—"}</p></div>
+                <div><p className="text-sm text-muted">Best creative</p><p className="text-sm font-bold">{analytics.best_creative.creative_url ? <a className="text-primary underline" href={analytics.best_creative.creative_url} target="_blank" rel="noreferrer">View creative</a> : "—"} · CTR {analytics.best_creative.ctr_percent}%</p></div>
+              </div>
+              <p className="mt-2 text-xs text-muted">{analytics.attribution_rule}</p>
+              {analytics.daily_series.length ? (
+                <Table head={["Day", "Impressions", "Clicks", "Menu visits", "Attributed orders", "Revenue"]}>
+                  {analytics.daily_series.map(d => (
+                    <tr key={d.date} className="border-b border-line">
+                      <td className="px-3 py-2">{d.date}</td>
+                      <td className="px-3 py-2">{d.impressions}</td>
+                      <td className="px-3 py-2">{d.clicks}</td>
+                      <td className="px-3 py-2">{d.menu_visits}</td>
+                      <td className="px-3 py-2">{d.attributed_orders}</td>
+                      <td className="px-3 py-2">{inr(d.attributed_revenue_paise)}</td>
+                    </tr>
+                  ))}
+                </Table>
+              ) : <p className="mt-2 text-sm text-muted">No events recorded yet for this campaign.</p>}
+            </>
+          ) : <p className="mt-2 text-sm text-muted">Analytics unavailable.</p>}
+        </Card>
+      ) : null}
     </div>
   );
 }

@@ -93,9 +93,21 @@ def estimate_ready_time(db: Session, restaurant: Restaurant, items: list[dict],
                 suggestion = probe
                 break
             probe += timedelta(minutes=15)
+    from app.services import capacity as _cap
+    qp = _cap.queue_position(db, restaurant.id)
+    bucket = _cap.bucket_load(db, restaurant.id, now)
+    # Bucket full also blocks Quick Pickup (prep-minutes or order count).
+    if scheduled_at is None and bucket["is_full"]:
+        quick_available = False
+        if suggestion is None:
+            suggestion = _cap.next_available_scheduled(db, restaurant, prep)
     return {
         "restaurant_id": restaurant.id,
         "estimated_minutes": estimate_min,
+        "prep_minutes": prep,
+        "queue_position": qp["position"],
+        "orders_ahead": qp["orders_ahead"],
+        "current_bucket": bucket,
         "estimated_range_minutes": [max(5, estimate_min - spread), estimate_min + spread],
         "ready_at": ready_at.isoformat(),
         "quick_pickup_available": quick_available,

@@ -16,10 +16,10 @@ from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
 from app.core.rate_limit import limiter
 from app.routers import (admin, advertising, analytics, auth, carts, coupons,
-                         customers, customisations, discovery, images,
-                         notifications, offers, orders, payments, pickup,
-                         restaurants, reviews, seed, subscriptions, uploads,
-                         waitlist, zones)
+                         customers, customisations, discovery, group_orders,
+                         images, notifications, offers, orders, payments,
+                         pickup, recommendations, restaurants, reviews, seed,
+                         subscriptions, uploads, waitlist, zones)
 from app.services.advertising import ensure_ad_packages
 from app.services.seed_service import ensure_plans
 
@@ -98,6 +98,8 @@ app.include_router(uploads.router, prefix="/api/v1")
 app.include_router(customisations.router, prefix="/api/v1")
 app.include_router(zones.router, prefix="/api/v1")
 app.include_router(images.router, prefix="/api/v1")
+app.include_router(group_orders.router, prefix="/api/v1")
+app.include_router(recommendations.router, prefix="/api/v1")
 
 
 @app.get("/health")

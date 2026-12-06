@@ -176,6 +176,32 @@ def live_campaign_for_restaurant(rid: int, db: Session = Depends(get_db)):
     return {"campaign_id": camp.id, "restaurant_id": rid, "package_code": camp.package_code}
 
 
+# ---------- Phase 3 campaign analytics ----------
+
+@router.get("/advertising/campaigns/{cid}/analytics")
+def campaign_analytics(cid: int, user: User = Depends(get_current_user),
+                       db: Session = Depends(get_db)):
+    """Daily impressions/clicks/menu visits, CTR, attributed orders and
+    revenue (honest attribution rule), spend vs revenue, best creative.
+    Restaurant scope: the campaign's owner / staff in scope."""
+    c = db.get(AdCampaign, cid)
+    if not c:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    if user.role != SUPER_ADMIN:
+        require_restaurant_access(c.restaurant_id, user, db)
+    return ads.campaign_analytics(db, c)
+
+
+@router.get("/admin/ads/analytics")
+def admin_campaign_analytics(restaurant_id: int | None = None,
+                             user: User = Depends(get_current_user),
+                             db: Session = Depends(get_db)):
+    """Platform-wide campaign performance across restaurants (admin)."""
+    require_super_admin(user)
+    ids = [restaurant_id] if restaurant_id else None
+    return ads.platform_campaign_analytics(db, ids)
+
+
 # ---------- Admin approval (also exposed under /admin/ads) ----------
 
 @router.post("/admin/ads/{cid}/review")

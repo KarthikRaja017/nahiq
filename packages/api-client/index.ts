@@ -146,6 +146,7 @@ export interface NearbyRestaurant extends Restaurant {
   latitude?: number | null; longitude?: number | null;
   distance_km: number; eta_minutes: number;
   pickup_available_today: boolean;
+  break_fit?: BreakFit | null;
 }
 export interface NearbyResponse {
   location: { latitude: number; longitude: number };
@@ -252,6 +253,7 @@ export interface Offer {
   buy_quantity?: number | null; free_quantity?: number | null; free_item_id?: number | null;
   product_ids?: string[]; category_ids?: string[]; outlet_ids?: string[]; zone_ids?: string[];
   customer_eligibility: "all" | "first_order" | "returning";
+  target_audience?: "all" | "lapsed" | "inactive"; min_inactive_days?: number;
   valid_from?: string | null; valid_until?: string | null;
   funding_source?: "restaurant_funded" | "nahiq_funded" | null; image_url?: string | null;
   is_active: boolean; status: "active" | "scheduled" | "expired";
@@ -387,17 +389,76 @@ export interface CustomizationTemplate {
 export interface Zone {
   id: string; name: string; slug: string; type: "college" | "it_park" | "corporate" | "food_court" | "other";
   city?: string | null; area?: string | null; latitude?: number | null; longitude?: number | null;
-  pickup_points?: unknown; operating_rules?: unknown; is_active: boolean;
+  pickup_points?: ZonePickupPoint[] | unknown; operating_rules?: Record<string, unknown> | unknown;
+  banner_image_url?: string | null; is_active: boolean;
+}
+export interface ZonePickupPoint {
+  id: string; zone_id: string; name: string; latitude?: number | null; longitude?: number | null;
+  instructions?: string | null; sort_order: number; is_active: boolean;
+}
+export interface LiveCapacityBucket {
+  bucket_start: string; bucket_end: string; orders: number; prep_minutes: number;
+  max_orders: number; prep_minutes_capacity: number; orders_available: number;
+  prep_minutes_available: number; is_full: boolean;
+}
+export interface LiveCapacity {
+  restaurant_id: number; generated_at: string;
+  limits: { max_orders_per_15min: number; max_concurrent_orders: number; staff_count: number; counter_count: number; prep_minutes_per_bucket: number; throughput_prep_minutes_per_staff_15min: number; busy_mode: boolean; busy_reason?: string | null; ordering_paused: boolean; pause_message?: string | null };
+  queue: { orders_ahead: number; position: number };
+  busy_mode: boolean; busy_reason?: string | null; ordering_paused: boolean; pause_message?: string | null;
+  buckets: LiveCapacityBucket[];
+}
+/** Phase 3 — break-time fit for one restaurant. */
+export interface BreakFit {
+  restaurant_id: number; name: string; ready_minutes: number; ready_range_minutes: [number, number];
+  travel_minutes?: number | null; distance_km?: number | null; pickup_buffer_minutes: number;
+  total_minutes: number; slack_minutes: number; break_minutes: number; fits: boolean;
+  reason?: string | null; busy_mode: boolean; queue_position?: number | null;
+  quick_pickup_available: boolean; suggested_scheduled_time?: string | null; fit_label: string;
+}
+export interface BreakTimeResponse {
+  break_minutes: number; radius_km: number; zone_id?: string | null;
+  fits: BreakFit[]; does_not_fit: BreakFit[]; count_fitting: number;
+  message: string; nearest_alternatives: BreakFit[];
+}
+export interface GroupOrderItem {
+  id: number; menu_item_id: number; item_name: string; unit_price_paise: number; quantity: number;
+  customisations?: unknown; added_by: string; added_by_user_id: number; created_at?: string | null;
+}
+export interface GroupOrder {
+  id: number; token: string; restaurant_id: number; restaurant_name?: string | null;
+  organiser_id: number; organiser_name: string; title?: string | null; deadline_at: string;
+  status: "OPEN" | "LOCKED" | "CANCELLED"; order_id?: number | null; share_path: string;
+  items: GroupOrderItem[]; item_count: number; estimated_total_paise: number;
+  payment_note: string; created_at?: string | null;
+}
+export interface PersonalisedRecommendations {
+  headline: string; reasons: string[]; total_orders: number; orders_last_30_days: number;
+  top_dishes: { name: string; orders: number }[]; top_cuisines: { name: string; orders: number }[];
+  top_restaurants: { restaurant_id: number; orders: number }[];
+  last_order_at?: string | null; offers: (Offer & { reason: string })[]; has_history: boolean;
+}
+export interface CampaignAnalytics {
+  campaign_id: number; restaurant_id: number; package_code: string; package_name: string;
+  status: string; is_live: boolean; attribution_rule: string;
+  impressions: number; clicks: number; menu_visits: number; ctr_percent: number;
+  attributed_orders: number; attributed_revenue_paise: number; spend_paise: number;
+  revenue_per_rupee_spent?: number | null;
+  best_creative: { creative_url?: string | null; impressions: number; clicks: number; ctr_percent: number };
+  daily_series: { date: string; impressions: number; clicks: number; menu_visits: number; attributed_orders: number; attributed_revenue_paise: number }[];
 }
 export interface KitchenCapacity {
   restaurant_id: number; max_concurrent_orders: number; max_orders_per_15min: number;
   staff_count: number; counter_count: number; busy_mode: boolean; ordering_paused: boolean;
+  throughput_prep_minutes_per_staff_15min?: number; busy_reason?: string | null; pause_message?: string | null;
 }
 export interface ReadyTime {
   restaurant_id: number; estimated_minutes: number; estimated_range_minutes: [number, number];
   ready_at: string; quick_pickup_available: boolean; ordering_paused: boolean;
   busy_mode: boolean; active_orders: number; max_concurrent_orders: number;
   overloaded: boolean; suggested_scheduled_time?: string | null;
+  prep_minutes?: number; queue_position?: number; orders_ahead?: number;
+  current_bucket?: LiveCapacityBucket | null;
 }
 export interface ScheduledWindow {
   slot_id: number; date: string; start_time: string; end_time: string;
@@ -483,11 +544,31 @@ export function createClient(opts: ClientOptions = {}) {
       return req<Restaurant[]>(`/restaurants${q ? `?${q}` : ""}`);
     },
     /** Restaurants near a point, nearest first (default radius 4 km). */
-    nearbyRestaurants: (lat: number, lng: number, radiusKm = 4, zoneId?: string) => {
+    nearbyRestaurants: (lat: number, lng: number, radiusKm = 4, zoneId?: string, breakMinutes?: number) => {
       const q = new URLSearchParams({ lat: String(lat), lng: String(lng), radius_km: String(radiusKm) });
       if (zoneId) q.set("zone_id", zoneId);
+      if (breakMinutes) q.set("break_minutes", String(breakMinutes));
       return req<NearbyResponse>(`/restaurants/nearby?${q.toString()}`);
     },
+    /** Phase 3 — Break-Time Ordering: only restaurants that fit the break. */
+    breakTimeFit: (lat: number, lng: number, breakMinutes: number, radiusKm = 4, zoneId?: string) => {
+      const q = new URLSearchParams({ lat: String(lat), lng: String(lng), break_minutes: String(breakMinutes), radius_km: String(radiusKm) });
+      if (zoneId) q.set("zone_id", zoneId);
+      return req<BreakTimeResponse>(`/restaurants/break-time-fit?${q.toString()}`);
+    },
+    /** Phase 3 — personalised promotions from real order history. */
+    personalisedRecommendations: () => req<PersonalisedRecommendations>("/recommendations/personalised"),
+    // ---- Phase 3: group ordering ----
+    createGroupOrder: (payload: { restaurant_id: number; title?: string; deadline_at: string }) =>
+      req<GroupOrder>("/group-orders", { method: "POST", body: JSON.stringify(payload) }),
+    getGroupOrder: (token: string) => req<GroupOrder>(`/group-orders/${token}`),
+    myGroupOrders: () => req<GroupOrder[]>("/group-orders/mine"),
+    addGroupOrderItem: (token: string, payload: { menu_item_id: number; quantity?: number; customisations?: unknown }) =>
+      req<GroupOrderItem>(`/group-orders/${token}/items`, { method: "POST", body: JSON.stringify(payload) }),
+    removeGroupOrderItem: (token: string, itemId: number) =>
+      req<{ removed: boolean }>(`/group-orders/${token}/items/${itemId}`, { method: "DELETE" }),
+    checkoutGroupOrder: (token: string, payload: { payment_method?: string; pickup_mode?: string; scheduled_pickup_at?: string; pickup_slot_id?: number }) =>
+      req<{ group_order: GroupOrder; order: Order }>(`/group-orders/${token}/checkout`, { method: "POST", body: JSON.stringify(payload) }),
     /** Restaurants along the route origin → destination. */
     restaurantsAlongRoute: (originLat: number, originLng: number,
                             destLat: number, destLng: number, corridorKm = 1) =>
@@ -567,6 +648,18 @@ export function createClient(opts: ClientOptions = {}) {
     mapRestaurantToZone: (zoneId: string, restaurantId: number | string) =>
       req<{ mapped: boolean }>(`/zones/${zoneId}/restaurants/${restaurantId}`, { method: "POST" }),
     restaurantsInZone: (zoneId: string) => req<ScopedRestaurant[]>(`/zones/${zoneId}/restaurants`),
+    zoneOffers: (zoneId: string) => req<Offer[]>(`/zones/${zoneId}/offers`),
+    listZonePickupPoints: (zoneId: string) => req<ZonePickupPoint[]>(`/zones/${zoneId}/pickup-points`),
+    createZonePickupPoint: (zoneId: string, payload: { name: string; latitude?: number; longitude?: number; instructions?: string; sort_order?: number }) =>
+      req<ZonePickupPoint>(`/zones/${zoneId}/pickup-points`, { method: "POST", body: JSON.stringify(payload) }),
+    updateZonePickupPoint: (zoneId: string, pointId: string, payload: Record<string, unknown>) =>
+      req<ZonePickupPoint>(`/zones/${zoneId}/pickup-points/${pointId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+    deleteZonePickupPoint: (zoneId: string, pointId: string) =>
+      req<{ deleted: boolean }>(`/zones/${zoneId}/pickup-points/${pointId}`, { method: "DELETE" }),
+    unmapRestaurantFromZone: (zoneId: string, restaurantId: number | string) =>
+      req<{ removed: boolean }>(`/zones/${zoneId}/restaurants/${restaurantId}`, { method: "DELETE" }),
+    liveKitchenCapacity: (restaurantId: number | string, buckets = 8) =>
+      req<LiveCapacity>(`/restaurants/${restaurantId}/kitchen-capacity/live?buckets=${buckets}`),
     getKitchenCapacity: (restaurantId: number | string) =>
       req<KitchenCapacity>(`/restaurants/${restaurantId}/kitchen-capacity`),
     updateKitchenCapacity: (restaurantId: number | string, payload: Partial<KitchenCapacity>) =>
@@ -575,6 +668,8 @@ export function createClient(opts: ClientOptions = {}) {
       req<{ id: number; restaurant_id: number; menu_item_id?: number | null; category?: string | null; base_prep_minutes: number }[]>(`/restaurants/${restaurantId}/prep-time-rules`),
     createPrepTimeRule: (restaurantId: number | string, payload: { menu_item_id?: number; category?: string; base_prep_minutes: number }) =>
       req<{ id: number }>(`/restaurants/${restaurantId}/prep-time-rules`, { method: "POST", body: JSON.stringify(payload) }),
+    deletePrepTimeRule: (ruleId: number | string) =>
+      req<{ deleted: boolean }>(`/prep-time-rules/${ruleId}`, { method: "DELETE" }),
     // ---- Phase 1: image metadata ----
     listImages: (ownerType: string, ownerId: string, kind?: string) => {
       const q = new URLSearchParams({ owner_type: ownerType, owner_id: ownerId, ...(kind ? { kind } : {}) }).toString();
@@ -717,6 +812,10 @@ export function createClient(opts: ClientOptions = {}) {
       req<{ recorded: boolean }>("/advertising/events", { method: "POST", body: JSON.stringify({ campaign_id, event_type }) }),
     liveAdCampaignForRestaurant: (restaurantId: number | string) =>
       req<{ campaign_id: number | null; restaurant_id: number; package_code?: string }>(`/advertising/restaurants/${restaurantId}/live`),
+    campaignAnalytics: (id: number | string) => req<CampaignAnalytics>(`/advertising/campaigns/${id}/analytics`),
+    adminCampaignAnalytics: (restaurantId?: number | string) =>
+      req<{ campaigns: CampaignAnalytics[]; totals: Record<string, number>; attribution_rule: string }>(
+        `/admin/ads/analytics${restaurantId ? `?restaurant_id=${restaurantId}` : ""}`),
     adminListAds: (status?: string) =>
       req<AdCampaign[]>(`/admin/ads${status ? `?status=${status}` : ""}`),
     reviewAdCampaign: (id: number | string, approved: boolean, reason?: string) =>

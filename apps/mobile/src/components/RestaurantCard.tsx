@@ -12,9 +12,12 @@ export function RestaurantCard({
   distanceKm,
   etaMinutes,
   distanceFromRouteKm,
+  breakFitLabel,
 }: {
   restaurant: Restaurant;
   onPress?: () => void;
+  /** Phase 3 break-time fit line, e.g. "Ready in ~18 min — fits your 30-min break". */
+  breakFitLabel?: string | null;
   /** Server-computed distance from the customer (km) — shown when present. */
   distanceKm?: number;
   /** Server-computed travel time from the customer (minutes). */
@@ -106,6 +109,11 @@ export function RestaurantCard({
             </Text>
           ) : null}
         </View>
+        {breakFitLabel ? (
+          <Text style={{ fontSize: 13, fontWeight: "700", color: C.success, marginTop: 10 }} numberOfLines={2}>
+            {breakFitLabel}
+          </Text>
+        ) : null}
         <View style={{ marginTop: 10 }}>
           <Text
             style={{

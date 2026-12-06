@@ -611,6 +611,7 @@ class ZoneIn(BaseModel):
     longitude: Optional[float] = None
     pickup_points: Optional[Any] = None
     operating_rules: Optional[Any] = None
+    banner_image_url: Optional[str] = None
     is_active: bool = True
 
     @field_validator("type")
@@ -630,6 +631,7 @@ class ZoneUpdate(BaseModel):
     longitude: Optional[float] = None
     pickup_points: Optional[Any] = None
     operating_rules: Optional[Any] = None
+    banner_image_url: Optional[str] = None
     is_active: Optional[bool] = None
 
 
@@ -640,6 +642,10 @@ class KitchenCapacityIn(BaseModel):
     counter_count: int = Field(default=1, ge=1)
     busy_mode: bool = False
     ordering_paused: bool = False
+    # Phase 3: prep-minutes throughput per staff per 15-min bucket + reasons.
+    throughput_prep_minutes_per_staff_15min: int = Field(default=30, ge=5)
+    busy_reason: Optional[str] = None
+    pause_message: Optional[str] = None
 
 
 class PrepTimeRuleIn(BaseModel):
@@ -698,10 +704,20 @@ class OfferCreate(BaseModel):
     outlet_ids: Optional[list[int]] = None
     zone_ids: Optional[list[str]] = None
     customer_eligibility: str = "all"  # all|first_order|returning
+    # Phase 3 targeted audience: all|lapsed|inactive + min inactive days.
+    target_audience: str = "all"
+    min_inactive_days: int = Field(default=14, ge=0)
     valid_from: Optional[datetime] = None
     valid_until: Optional[datetime] = None
     funding_source: str = "restaurant_funded"
     image_url: Optional[str] = None
+
+    @field_validator("target_audience")
+    @classmethod
+    def _audience(cls, v):
+        if v not in {"all", "lapsed", "inactive"}:
+            raise ValueError("target_audience must be all, lapsed or inactive")
+        return v
 
     @field_validator("discount_type")
     @classmethod
@@ -738,6 +754,8 @@ class OfferUpdate(BaseModel):
     outlet_ids: Optional[list[int]] = None
     zone_ids: Optional[list[str]] = None
     customer_eligibility: Optional[str] = None
+    target_audience: Optional[str] = None
+    min_inactive_days: Optional[int] = Field(default=None, ge=0)
     valid_from: Optional[datetime] = None
     valid_until: Optional[datetime] = None
     image_url: Optional[str] = None
@@ -802,3 +820,42 @@ class CustomerProfileIn(BaseModel):
     dietary_preference: Optional[str] = None
     date_of_birth: Optional[date] = None
     avatar_url: Optional[str] = None
+
+
+# ---------- Phase 3 (Differentiation) ----------
+
+class GroupOrderCreate(BaseModel):
+    restaurant_id: int
+    title: Optional[str] = None
+    deadline_at: datetime  # organiser-set cutoff; adds blocked after it
+
+
+class GroupOrderItemAdd(BaseModel):
+    menu_item_id: int
+    quantity: int = Field(default=1, ge=1, le=20)
+    customisations: Optional[Any] = None
+
+
+class GroupOrderCheckoutIn(BaseModel):
+    payment_method: str = "UPI"
+    pickup_mode: str = "quick"  # quick|scheduled
+    scheduled_pickup_at: Optional[datetime] = None
+    pickup_slot_id: Optional[int] = None
+
+
+class ZonePickupPointIn(BaseModel):
+    name: str
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    instructions: Optional[str] = None
+    sort_order: int = 0
+    is_active: bool = True
+
+
+class ZonePickupPointUpdate(BaseModel):
+    name: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    instructions: Optional[str] = None
+    sort_order: Optional[int] = None
+    is_active: Optional[bool] = None

@@ -451,6 +451,94 @@ missing `"ad"`, `AdminCustomerDetail.orders` (`Order[]` vs base `number`) via `O
 page rendering the orders array directly (now `.length`), mobile `C.primary` → `C.primaryPurple`
 and a nullable price passed to `inr()`. Commit: Phase 2 work + these fixes (local only, not pushed).
 
+## Phase 3 (Differentiation) — Break-Time Ordering, Advanced Capacity, Group Ordering, Advanced Zones, Personalised Promotions, Campaign Analytics ✅ DONE (2026-12-06)
+
+Migration **014_phase3.sql** (after 013): `kitchen_capacity` gains
+`throughput_prep_minutes_per_staff_15min` (default 30), `busy_reason`, `pause_message`;
+`offers` gains `target_audience` (all|lapsed|inactive) + `min_inactive_days` (default 14);
+`orders.attributed_campaign_id` (server-set only); `zones.banner_image_url`;
+new tables `zone_pickup_points` (name, lat/lng, instructions, sort order) and
+`group_orders` (token, organiser, deadline, OPEN|LOCKED|CANCELLED, order_id) +
+`group_order_items` (price at add time; checkout re-prices).
+
+Rules decided and documented in code (see `services/capacity.py`, `services/break_time.py`,
+`services/advertising.py`, `routers/group_orders.py`):
+- **Break-time fit** = ready-time estimate (Smart Ready-Time Engine, incl. live queue + busy mode)
+  + travel ETA (geo service) + 5-min pickup buffer. A restaurant whose total exceeds the break is
+  NEVER recommended; when none fits, the API says so honestly with the nearest alternatives and
+  their times. Options: 15/30/45/60 min.
+- **Capacity bucket** = one 15-min window; capacity is the smaller of `max_orders_per_15min` and
+  staff prep capacity (`staff_count × throughput_prep_minutes_per_staff_15min` prep-minutes).
+  One order's prep load is its longest line's prep time (parallel-kitchen assumption). Quick
+  Pickup and scheduled orders both reserve the bucket; cancelling/rejecting releases it
+  (quick orders stop being active; scheduled reservations flip to `released`).
+- **Group ordering**: view is public via `/group/{token}`; adding items needs login (never
+  anonymous checkout); the organiser checks out and pays once. Every add re-validates like a
+  normal order line (availability, current price, customisations). Adds blocked after the
+  deadline or after lock. Checkout re-prices at current menu prices; order lines snapshot the
+  checkout prices.
+- **Campaign attribution (honest rule)**: an order counts as campaign-attributed ONLY when the
+  ordering customer recorded an impression/click/menu_visit for that campaign on the same UTC
+  calendar day, before placing the order (most recent event wins). Stored on
+  `Order.attributed_campaign_id` at order creation; never set from the client.
+- **Targeted promotions**: `lapsed` = has ordered before AND last order ≥ min_inactive_days ago;
+  `inactive` = no (non-cancelled) order in the last min_inactive_days (includes never-ordered).
+  Enforced server-side in `validate_offer` and in recommendations surfacing.
+
+Backend:
+- `services/capacity.py` (new): bucket floor/load, prep-load per order, `bucket_has_room` /
+  `check_bucket_or_raise`, queue position, `live_capacity` (next 8 buckets), next available
+  scheduled time. `services/ready_time.py`: estimate now returns `queue_position`,
+  `orders_ahead`, `prep_minutes`, `current_bucket`, and a full bucket also blocks Quick Pickup.
+  `services/order_service.py`: scheduled orders get the prep-bucket check (409 with reason);
+  attribution is recorded at order creation.
+- `services/break_time.py` (new) + `GET /restaurants/break-time-fit` and `break_minutes` on
+  `GET /restaurants/nearby` (each restaurant gets `break_fit` with `fit_label`).
+- `routers/group_orders.py` (new): create / public view / mine / add item / organiser-only
+  remove / organiser-only checkout / cancel.
+- Zones (`routers/zones.py`): structured pickup-point CRUD, `GET /zones/{id}/offers`
+  (zone-specific offers), banner URL, live capacity
+  `GET /restaurants/{id}/kitchen-capacity/live` (restaurant-scoped; customers get 403).
+- `services/recommendations.py` (new) + `GET /recommendations/personalised`: top dishes/cuisines/
+  restaurants from real order history ("Because you ordered Biryani"); no-history fallback to
+  popular/zone offers, honestly labelled.
+- `services/advertising.py`: `campaign_analytics` (daily impressions/clicks/menu visits, CTR,
+  attributed orders/revenue, spend vs revenue, best creative) + `platform_campaign_analytics`;
+  `GET /advertising/campaigns/{id}/analytics` (restaurant scope) and `GET /admin/ads/analytics`.
+- Tests: 15 new Phase 3 tests in `backend/tests/test_phase3.py` (break-time fit/exclusion/
+  busy-mode, bucket prep overbooking + queue position + scheduled release on cancel, live
+  capacity view, group flow/lock/deadline/re-price/organiser-only, zone pickup points/offers/
+  rules, personalised history + no-history fallback, lapsed-target enforcement, campaign
+  analytics + honest attribution). Full backend suite: **136 passed** (121 existing + 15 new).
+  Verification fixed 1 bug in this pass: `ready_time` crashed (`'str' object has no attribute
+  'isoformat'`) when a full bucket set `suggested_scheduled_time` as a string — it now keeps the
+  datetime until serialisation; plus a test fix (break-time far restaurant sits outside the
+  default 4 km radius, so the test passes `radius_km=8`).
+
+Restaurant dashboard (`apps/restaurant`): Kitchen & Pickup gains a live capacity card (next 8
+buckets, queue, busy reason, pause message), throughput-per-staff input, busy-reason and pause-
+message fields, and per-item prep-time rules with remove; Advertising gains per-campaign analytics
+(daily series, CTR, attributed orders/revenue, spend vs revenue, best creative, attribution rule).
+
+Super Admin (`apps/admin`): new Zones page (create/edit zones, pickup points, assign/remove
+restaurants, rules, banner) in the nav; Platform Promotions offer form gains target audience
+(lapsed/inactive) + minimum inactive days; Ad Management gains platform-wide campaign analytics.
+
+Customer mobile app (`apps/mobile`): Home/Explore break-time picker (15/30/45/60) + "Fits my
+break only" filter, fit line on restaurant cards ("Ready in ~18 min — fits your 30-min break"),
+zone info panel (pickup points + hours) when a zone is selected, personalised "Because you
+ordered …" offers strip, restaurant page shows break fit + kitchen queue position + "Start a
+group order" (deadline 1 h, shareable link), new `/group/{token}` screen (public view, login to
+add, organiser-only checkout), route planner shows zone pickup points as markers + list.
+
+✅ Verified 2026-12-06 (after the Phase 3 build session): backend pytest **136 passed**;
+`npm run build` passes for website, restaurant and admin; mobile `npx tsc --noEmit` clean;
+live smoke test passed (30-min break → only fitting restaurants → group order created, second
+customer added 2× Dosa, organiser checked out → capacity bucket blocked a second Biryani
+Quick Pickup with 422 + next scheduled time → campaign analytics showed the real 2 impressions /
+1 click / 1 menu visit, CTR 50%, spend ₹999). No servers left running; secret grep clean
+(only pre-existing demo/test passwords). Commit: Phase 3 work (local only, not pushed).
+
 ## Milestones 5–9 — STILL TO DO
 - **M5 — Cart, pickup & order creation hardening:** server-side variant/add-on
   pricing, coupon endpoint + validation, cart API in the mobile app (currently

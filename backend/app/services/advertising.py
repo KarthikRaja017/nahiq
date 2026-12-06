@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models import AdCampaign, AdEvent, AdPackage
+from app.models import AdCampaign, AdEvent, AdPackage, Order
 
 PACKAGES = [
     ("local_boost", "Local Boost",
@@ -130,6 +130,101 @@ def record_event(db: Session, campaign_id: int, restaurant_id: int,
     db.add(ev)
     db.flush()
     return ev
+
+
+# ---------- Campaign attribution (honest rule) ----------
+# An order counts as campaign-attributed ONLY when the ordering customer
+# recorded an impression/click/menu_visit for that campaign on the same
+# UTC calendar day, BEFORE the order was placed. The most recent such
+# event wins. No event that day -> no attribution, however the customer
+# found the restaurant. This is applied server-side in
+# order_service.create_order and stored on Order.attributed_campaign_id.
+ATTRIBUTION_RULE = ("Attributed only when the customer interacted with "
+                    "the campaign (impression/click/menu_visit) on the same "
+                    "UTC day, before placing the order.")
+
+def attribute_campaign_for_order(db: Session, user_id: int,
+                                 order_dt=None) -> int | None:
+    from sqlalchemy import func as _func
+    day = (order_dt or datetime.now(timezone.utc)).date()
+    ev = (db.query(AdEvent)
+          .filter(AdEvent.user_id == user_id,
+                  _func.date(AdEvent.created_at) == day)
+          .order_by(AdEvent.id.desc()).first())
+    return ev.campaign_id if ev else None
+
+
+def campaign_analytics(db: Session, campaign: AdCampaign) -> dict:
+    """Daily series of real events + attributed orders/revenue/spend.
+    Best-performing creative: a campaign has one creative; the field
+    reports that creative with its own CTR so restaurants can compare
+    across their own campaigns (see platform analytics)."""
+    from collections import defaultdict
+    events = db.query(AdEvent).filter_by(campaign_id=campaign.id).all()
+    daily: dict[str, dict] = defaultdict(
+        lambda: {"date": "", "impressions": 0, "clicks": 0, "menu_visits": 0,
+                 "attributed_orders": 0, "attributed_revenue_paise": 0})
+    for ev in events:
+        day = str(ev.created_at.date()) if ev.created_at else "unknown"
+        daily[day]["date"] = day
+        key = {"impression": "impressions", "click": "clicks",
+               "menu_visit": "menu_visits"}.get(ev.event_type)
+        if key:
+            daily[day][key] += 1
+    orders = (db.query(Order).filter_by(attributed_campaign_id=campaign.id)
+              .filter(Order.status.notin_(["CANCELLED", "REJECTED"])).all())
+    for o in orders:
+        day = str(o.created_at.date()) if o.created_at else "unknown"
+        daily[day]["date"] = day
+        daily[day]["attributed_orders"] += 1
+        daily[day]["attributed_revenue_paise"] += o.total_paise or 0
+    totals = campaign_events(db, campaign.id)
+    impressions = totals["impressions"]
+    clicks = totals["clicks"]
+    revenue = sum(o.total_paise or 0 for o in orders)
+    pkg = db.get(AdPackage, campaign.package_id) if campaign.package_id else None
+    spend = pkg.price_paise if pkg else 0
+    return {
+        "campaign_id": campaign.id, "restaurant_id": campaign.restaurant_id,
+        "package_code": campaign.package_code,
+        "package_name": pkg.name if pkg else campaign.package_code,
+        "status": campaign_status(campaign),
+        "is_live": campaign_is_live(campaign),
+        "attribution_rule": ATTRIBUTION_RULE,
+        "impressions": impressions, "clicks": clicks,
+        "menu_visits": totals["menu_visits"],
+        "ctr_percent": round(clicks / impressions * 100, 2) if impressions else 0.0,
+        "attributed_orders": len(orders),
+        "attributed_revenue_paise": revenue,
+        "spend_paise": spend,
+        "revenue_per_rupee_spent": round(revenue / spend, 2) if spend else None,
+        "best_creative": {"creative_url": campaign.creative_url,
+                          "impressions": impressions, "clicks": clicks,
+                          "ctr_percent": round(clicks / impressions * 100, 2) if impressions else 0.0},
+        "daily_series": [daily[d] for d in sorted(daily)],
+    }
+
+
+def platform_campaign_analytics(db: Session, restaurant_ids: list[int] | None = None) -> dict:
+    """Platform-wide campaign performance (admin): per-campaign rows +
+    totals, scoped to the caller's restaurants when given."""
+    q = db.query(AdCampaign)
+    if restaurant_ids is not None:
+        q = q.filter(AdCampaign.restaurant_id.in_(restaurant_ids))
+    rows = [campaign_analytics(db, c) for c in q.order_by(AdCampaign.id.desc()).all()]
+    return {
+        "campaigns": rows,
+        "totals": {
+            "campaigns": len(rows),
+            "impressions": sum(r["impressions"] for r in rows),
+            "clicks": sum(r["clicks"] for r in rows),
+            "menu_visits": sum(r["menu_visits"] for r in rows),
+            "attributed_orders": sum(r["attributed_orders"] for r in rows),
+            "attributed_revenue_paise": sum(r["attributed_revenue_paise"] for r in rows),
+            "spend_paise": sum(r["spend_paise"] for r in rows),
+        },
+        "attribution_rule": ATTRIBUTION_RULE,
+    }
 
 
 def default_dates(package: AdPackage, starts_at=None):

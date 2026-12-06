@@ -31,6 +31,7 @@ export default function ExploreScreen() {
   const [offersOnly, setOffersOnly] = useState(false);
   const [sort, setSort] = useState<SortKey>("popularity");
   const [zoneId, setZoneId] = useState<string | null>(null);
+  const [breakMinutes, setBreakMinutes] = useState<number | null>(null);
 
   const zonesQuery = useQuery({ queryKey: ["zones"], queryFn: () => api.listZones(), staleTime: 60_000 });
   const zones = zonesQuery.data ?? [];
@@ -48,12 +49,16 @@ export default function ExploreScreen() {
 
   // Nearby (for distance within the selected zone + offers filter data).
   const nearbyQuery = useQuery({
-    queryKey: ["nearby", "explore", geoCoords?.latitude, geoCoords?.longitude, zoneId],
-    queryFn: () => api.nearbyRestaurants(geoCoords!.latitude, geoCoords!.longitude, 8, zoneId ?? undefined),
+    queryKey: ["nearby", "explore", geoCoords?.latitude, geoCoords?.longitude, zoneId, breakMinutes],
+    queryFn: () => api.nearbyRestaurants(geoCoords!.latitude, geoCoords!.longitude, 8, zoneId ?? undefined, breakMinutes ?? undefined),
     enabled: geoCoords !== null,
   });
   const distanceById = useMemo(
     () => new Map((nearbyQuery.data?.restaurants ?? []).map((r) => [String(r.id), r.distance_km])),
+    [nearbyQuery.data],
+  );
+  const breakFitById = useMemo(
+    () => new Map((nearbyQuery.data?.restaurants ?? []).map((r) => [String(r.id), r.break_fit ?? null])),
     [nearbyQuery.data],
   );
 
@@ -76,8 +81,9 @@ export default function ExploreScreen() {
     if (sort === "ready") list = [...list].sort((a, b) => (a.avg_pickup_minutes ?? 999) - (b.avg_pickup_minutes ?? 999));
     if (sort === "popularity") list = [...list].sort((a, b) => (b.rating_count ?? 0) - (a.rating_count ?? 0));
     if (sort === "price") list = [...list].sort((a, b) => (a.min_price_paise ?? Number.MAX_SAFE_INTEGER) - (b.min_price_paise ?? Number.MAX_SAFE_INTEGER));
+    if (breakMinutes) list = list.filter((r) => breakFitById.get(String(r.id))?.fits);
     return list;
-  }, [query.data, openOnly, vegOnly, offersOnly, offerRestaurantIds, sort]);
+  }, [query.data, openOnly, vegOnly, offersOnly, offerRestaurantIds, sort, breakMinutes, breakFitById]);
 
   const submit = () => void query.refetch();
 
@@ -114,6 +120,17 @@ export default function ExploreScreen() {
           <Chip label="Offers" selected={offersOnly} onPress={() => setOffersOnly(!offersOnly)} />
           {cuisine ? <Chip label={`${cuisine} ✕`} selected onPress={() => setCuisine(null)} /> : null}
         </ScrollView>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: 8 }}>
+          <Text style={{ alignSelf: "center", fontSize: 12, fontWeight: "700", color: C.textSecondary }}>Break:</Text>
+          {[15, 30, 45, 60].map((m) => (
+            <Chip key={m} label={`${m} min`} selected={breakMinutes === m} onPress={() => setBreakMinutes(breakMinutes === m ? null : m)} />
+          ))}
+        </ScrollView>
+        {breakMinutes ? (
+          <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 8 }}>
+            Showing only restaurants that fit your {breakMinutes}-min break (ready + travel + pickup buffer).
+          </Text>
+        ) : null}
         {zones.length > 0 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: 8 }}>
             <Chip label="All zones" selected={zoneId === null} onPress={() => setZoneId(null)} />
@@ -165,6 +182,7 @@ export default function ExploreScreen() {
           <RestaurantCard
             restaurant={item}
             distanceKm={distanceById.get(String(item.id))}
+            breakFitLabel={breakFitById.get(String(item.id))?.fits ? breakFitById.get(String(item.id))!.fit_label : undefined}
           />
         )}
       />

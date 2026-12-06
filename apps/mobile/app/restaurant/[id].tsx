@@ -7,6 +7,7 @@ import type { MenuItem } from "@nahiq/api-client";
 import { api, errorMessage } from "../../src/lib/api";
 import { isLoggedInNow } from "../../src/store/auth";
 import { useCart } from "../../src/store/cart";
+import { useLocation } from "../../src/store/location";
 import { usePreferences } from "../../src/store/preferences";
 import { CustomiseSheet, type CustomisedSelection } from "../../src/components/CustomiseSheet";
 import { C, Chip, EmptyState, ErrorView, LoadingView, PrimaryButton, VegMark, styles } from "../../src/components/ui";
@@ -27,6 +28,26 @@ export default function RestaurantDetail() {
   const [vegOnly, setVegOnly] = useState(false);
   const [category, setCategory] = useState<string | null>(null);
   const [customising, setCustomising] = useState<MenuItem | null>(null);
+  const geoCoords = useLocation((s) => s.coords);
+  // Phase 3 — break-time fit for a 30-min break + queue position.
+  const breakFitQuery = useQuery({
+    queryKey: ["break-fit", "restaurant", id, geoCoords?.latitude, geoCoords?.longitude],
+    queryFn: () => api.breakTimeFit(geoCoords!.latitude, geoCoords!.longitude, 30, 8)
+      .then((d) => [...d.fits, ...d.does_not_fit].find((f) => String(f.restaurant_id) === String(id)) ?? null),
+    enabled: Boolean(id) && geoCoords !== null,
+    staleTime: 30_000,
+  });
+  const [groupBusy, setGroupBusy] = useState(false);
+  const startGroupOrder = async () => {
+    if (!isLoggedInNow()) { Alert.alert("Log in to start a group order", "The organiser needs an account — friends can view the link without one."); return; }
+    setGroupBusy(true);
+    try {
+      const deadline = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      const g = await api.createGroupOrder({ restaurant_id: Number(id), title: `${restaurant?.name ?? "Group"} order`, deadline_at: deadline });
+      router.push(`/group/${g.token}`);
+    } catch (err) { Alert.alert("Could not start group order", errorMessage(err)); }
+    finally { setGroupBusy(false); }
+  };
 
   const query = useQuery({
     queryKey: ["restaurant", id],
@@ -287,6 +308,30 @@ export default function RestaurantDetail() {
           <Text style={{ fontSize: 13, fontWeight: "700", color: open ? C.success : C.danger, marginTop: 10 }}>
             {open ? "Open — accepting pickup orders" : "Currently closed — ordering unavailable"}
           </Text>
+          {ready?.queue_position && ready.queue_position > 1 ? (
+            <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 6 }}>
+              {ready.orders_ahead} order{ready.orders_ahead === 1 ? "" : "s"} ahead of you in the kitchen queue.
+            </Text>
+          ) : null}
+          {breakFitQuery.data ? (
+            <View style={{ backgroundColor: breakFitQuery.data.fits ? "#EAF7EE" : "#FFF4E8", borderRadius: 12, padding: 12, marginTop: 10 }}>
+              <Text style={{ fontSize: 13, fontWeight: "700", color: breakFitQuery.data.fits ? C.success : C.orange }}>
+                {breakFitQuery.data.fit_label}
+              </Text>
+              <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 2 }}>
+                Ready ~{breakFitQuery.data.ready_minutes} min + travel ~{breakFitQuery.data.travel_minutes ?? "?"} min + 5 min pickup buffer.
+              </Text>
+            </View>
+          ) : null}
+          <Pressable onPress={() => void startGroupOrder()} disabled={groupBusy}
+            style={{ marginTop: 12, backgroundColor: C.lavender, borderWidth: 1, borderColor: C.border, borderRadius: 12, padding: 12 }}>
+            <Text style={{ fontSize: 14, fontWeight: "800", color: C.primaryPurple }}>
+              {groupBusy ? "Starting group order…" : "Start a group order"}
+            </Text>
+            <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 2 }}>
+              Share a link — friends add their own dishes before your deadline. You pay once at checkout.
+            </Text>
+          </Pressable>
           {restaurant.address ? (
             <View style={{ flexDirection: "row", gap: 6, marginTop: 8 }}>
               <MapPin size={15} color={C.textSecondary} />

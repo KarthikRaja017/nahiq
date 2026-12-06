@@ -74,6 +74,7 @@ def _enrich(db: Session, r: Restaurant, distance_km: float) -> dict:
 def nearby(lat: float = Query(...), lng: float = Query(...),
            radius_km: float = Query(4.0, ge=0.5, le=50.0),
            zone_id: str | None = None,
+           break_minutes: int | None = Query(None, ge=5, le=180),
            db: Session = Depends(get_db)):
     """Restaurants within ``radius_km`` of (lat, lng), nearest first.
 
@@ -94,8 +95,14 @@ def nearby(lat: float = Query(...), lng: float = Query(...),
         if dist <= radius_km:
             results.append(_enrich(db, r, dist))
     results.sort(key=lambda d: d["distance_km"])
+    if break_minutes:
+        from app.services import break_time as _bt
+        for d in results:
+            r = db.get(Restaurant, d["id"])
+            d["break_fit"] = _bt.fit_for_restaurant(db, r, lat, lng, break_minutes) if r else None
     return {"location": {"latitude": lat, "longitude": lng},
             "radius_km": radius_km, "count": len(results),
+            "break_minutes": break_minutes,
             "restaurants": results}
 
 
@@ -148,6 +155,21 @@ def _route_stats(coords: list, r_lat: float, r_lng: float):
             best_from, best_along = from_route, travelled + along_seg
         travelled += seg_len
     return best_from, best_along
+
+
+@router.get("/restaurants/break-time-fit")
+def break_time_fit(lat: float = Query(...), lng: float = Query(...),
+                   break_minutes: int = Query(30, ge=5, le=180),
+                   radius_km: float = Query(4.0, ge=0.5, le=50.0),
+                   zone_id: str | None = None,
+                   db: Session = Depends(get_db)):
+    """Phase 3 Break-Time Ordering: restaurants whose realistic total time
+    (ready estimate + travel + 5-min pickup buffer) fits inside the
+    customer's break, sorted by slack. Restaurants that don't fit are
+    listed separately with their times — never recommended as fitting."""
+    _validate_lat_lng(lat, lng, "location")
+    from app.services import break_time as _bt
+    return _bt.break_time_recommendations(db, lat, lng, break_minutes, radius_km, zone_id)
 
 
 @router.get("/restaurants/along-route")
