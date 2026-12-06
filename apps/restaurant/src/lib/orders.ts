@@ -14,7 +14,9 @@ export const ALLOWED: Record<OrderStatus, { status: OrderStatus; label: string; 
     { status: "READY", label: "Mark ready", variant: "orange" },
     { status: "CANCELLED", label: "Cancel", variant: "danger" },
   ],
-  READY: [{ status: "COLLECTED", label: "Mark collected", variant: "primary" }],
+  // READY -> COLLECTED is NOT offered here: the backend only allows it via
+  // pickup verification (OTP or QR pass) — see order_service.transition_status.
+  READY: [],
   COLLECTED: [], REJECTED: [], CANCELLED: [], REFUND_PENDING: [], REFUNDED: [],
 };
 export function restaurantId(): string {

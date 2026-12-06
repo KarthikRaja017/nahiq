@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { useCallback, useEffect, useState } from "react";
 import { authedApi, errMsg, type Order } from "@/lib/api";
 import { restaurantId } from "@/lib/orders";
+import { selectedOutletId } from "@/app/outlets/page";
 import { unlockAudio } from "@/lib/format";
 import OrderCard from "@/components/OrderCard";
 import { isOrderSoundEnabled } from "@/components/PendingOrderAlert";
@@ -25,7 +26,10 @@ export default function OrdersPage() {
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const list = await authedApi().listOrders(rid ? { restaurant_id: rid } : {});
+      const params: Record<string, string> = rid ? { restaurant_id: rid } : {};
+      const outlet = selectedOutletId();
+      if (outlet) params.outlet_id = outlet;
+      const list = await authedApi().listOrders(params);
       setOrders(list); setError("");
     } catch (e) { if (!silent) setError(errMsg(e)); } finally { if (!silent) setLoading(false); }
   }, [rid]);

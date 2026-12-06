@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { LayoutDashboard, Store, ShieldCheck, Users, ClipboardList, CreditCard, Megaphone, ScrollText, KeyRound, Building2, UserCog, Rocket, BarChart3, LogOut, Menu as MenuIcon } from "lucide-react";
+import { LayoutDashboard, Store, ShieldCheck, Users, ClipboardList, CreditCard, Megaphone, ScrollText, KeyRound, Building2, UserCog, Rocket, BarChart3, LogOut, MapPin, Menu as MenuIcon, FileBarChart, Send } from "lucide-react";
 import { authedApi, clearAuth, getStoredUser, roleLabel, type MyScope, type Role } from "@/lib/api";
 import BackendBanner from "./BackendBanner";
 import { cn } from "./ui";
@@ -20,12 +20,17 @@ const NAV: { href: string; label: string; icon: typeof LayoutDashboard; roles: R
   { href: "/customers", label: "Customers", icon: Users, roles: ["super_admin"] },
   { href: "/orders", label: "Orders", icon: ClipboardList, roles: ["super_admin", "city_manager", "key_account_manager"] },
   { href: "/analytics", label: "Analytics", icon: BarChart3, roles: ["super_admin", "city_manager", "key_account_manager"] },
+  { href: "/reports", label: "Platform Reports", icon: FileBarChart, roles: ["super_admin", "city_manager"] },
+  { href: "/marketing", label: "Marketing Campaigns", icon: Send, roles: ["super_admin"] },
   { href: "/subscriptions", label: "Subscriptions", icon: CreditCard, roles: ["super_admin", "city_manager"] },
   { href: "/promotions", label: "Promotions", icon: Megaphone, roles: ["super_admin"] },
+  { href: "/ads", label: "Ad Management", icon: Megaphone, roles: ["super_admin"] },
+  { href: "/banners", label: "Banners & images", icon: Store, roles: ["super_admin"] },
   { href: "/audit", label: "Audit log", icon: ScrollText, roles: ["super_admin"] },
   { href: "/roles", label: "Roles & permissions", icon: KeyRound, roles: ["super_admin"] },
   { href: "/staff", label: "Staff & Roles", icon: UserCog, roles: ["super_admin"] },
   { href: "/cities", label: "Cities", icon: Building2, roles: ["super_admin"] },
+  { href: "/zones", label: "Zones", icon: MapPin, roles: ["super_admin", "city_manager"] },
 ];
 
 const RESTAURANT_PORTAL_URL =

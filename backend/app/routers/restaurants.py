@@ -50,7 +50,24 @@ def _public_query(db: Session):
 def _with_open_state(db: Session, r: Restaurant) -> dict:
     """Attach the derived fields the mobile app already expects
     (is_open / accepts_orders / cuisines / cover_url / avg_pickup_minutes)."""
+    from datetime import datetime as _dt
+    from app.models import PromotionAddon
+
     open_now = geo_service.is_open_now(db, r)
+    now = _dt.now()
+    sponsored = (db.query(PromotionAddon)
+                 .filter_by(restaurant_id=r.id, is_active=True, sponsored_badge=True)
+                 .filter((PromotionAddon.ends_at.is_(None)) | (PromotionAddon.ends_at > now))
+                 .first() is not None)
+    if not sponsored:
+        # Phase 2: a live, admin-approved ad campaign also earns the
+        # "Sponsored" label (featured / zone sponsor / spotlight).
+        from app.services import advertising as _ads
+        sponsored = r.id in _ads.live_campaign_restaurant_ids(db)
+    from app.models import MenuItem as _MenuItem
+    cheapest = (db.query(_MenuItem.price_paise)
+                .filter_by(restaurant_id=r.id, is_available=True)
+                .order_by(_MenuItem.price_paise).first())
     d = restaurant_out(r)
     d.update({
         "is_open": open_now,
@@ -59,6 +76,9 @@ def _with_open_state(db: Session, r: Restaurant) -> dict:
         "cuisines": [c.strip() for c in (r.cuisine_type or "").split(",") if c.strip()],
         "cover_url": r.image_url,
         "avg_pickup_minutes": r.avg_prep_time_minutes,
+        # Cheapest available dish — drives the "Price: low to high" sort.
+        "min_price_paise": cheapest[0] if cheapest else None,
+        "sponsored": sponsored,
     })
     return d
 
@@ -67,7 +87,7 @@ router = APIRouter(tags=["restaurants"])
 
 @router.get("/restaurants")
 def list_restaurants(city: str | None = None, cuisine: str | None = None, q: str | None = None,
-                     db: Session = Depends(get_db)):
+                     zone_id: str | None = None, db: Session = Depends(get_db)):
     query = _public_query(db)
     if city:
         query = query.filter(Restaurant.city.ilike(f"%{city}%"))
@@ -75,7 +95,43 @@ def list_restaurants(city: str | None = None, cuisine: str | None = None, q: str
         query = query.filter(Restaurant.cuisine_type.ilike(f"%{cuisine}%"))
     if q:
         query = query.filter((Restaurant.name.ilike(f"%{q}%")) | (Restaurant.cuisine_type.ilike(f"%{q}%")) | (Restaurant.area.ilike(f"%{q}%")))
+    if zone_id:
+        from app.models import RestaurantZone
+        ids = [rz.restaurant_id for rz in
+               db.query(RestaurantZone).filter_by(zone_id=zone_id).all()]
+        query = query.filter(Restaurant.id.in_(ids)) if ids else query.filter(False)
     return [_with_open_state(db, r) for r in query.order_by(Restaurant.id).all()]
+
+
+@router.get("/restaurants/{rid}/ready-time")
+def restaurant_ready_time(rid: int, items: str | None = None,
+                          scheduled_at: str | None = None,
+                          db: Session = Depends(get_db)):
+    """Phase 1 Smart Ready-Time estimate for one restaurant (see
+    routers/pickup.py for the full description)."""
+    import json as _json
+    from datetime import datetime as _dt, timezone as _tz
+
+    from app.services import ready_time as _rt
+
+    r = db.get(Restaurant, rid)
+    if not r:
+        raise HTTPException(status_code=404, detail="Restaurant not found")
+    parsed_items: list[dict] = []
+    if items:
+        try:
+            parsed_items = _json.loads(items)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="items must be a JSON list")
+    sched = None
+    if scheduled_at:
+        try:
+            sched = _dt.fromisoformat(scheduled_at)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="scheduled_at must be ISO 8601")
+        if sched.tzinfo is None:
+            sched = sched.replace(tzinfo=_tz.utc)
+    return _rt.estimate_ready_time(db, r, parsed_items, sched)
 
 
 @router.get("/restaurants/{rid}")
@@ -89,6 +145,16 @@ def get_restaurant(rid: int, db: Session = Depends(get_db)):
     hours = db.query(RestaurantHour).filter_by(restaurant_id=rid).all()
     outlets = db.query(RestaurantOutlet).filter_by(restaurant_id=rid).all()
     d = restaurant_out(r, menu_items=items, hours=hours, outlets=outlets)
+    # Phase 4 (Scale): per-outlet hours + price overrides so the customer
+    # app can show each outlet's own hours/capacity and prices.
+    from app.models import OutletHour as _OutletHour, OutletItemOverride as _Override
+    for o in d.get("outlets", []):
+        o["hours"] = [{"day_of_week": h.day_of_week, "open_time": h.open_time,
+                       "close_time": h.close_time, "is_closed": h.is_closed}
+                      for h in db.query(_OutletHour).filter_by(outlet_id=o["id"]).order_by(_OutletHour.day_of_week).all()]
+        o["price_overrides"] = [{"menu_item_id": ov.menu_item_id, "price_paise": ov.price_paise,
+                                 "is_available": ov.is_available}
+                                for ov in db.query(_Override).filter_by(outlet_id=o["id"]).all()]
     d.update(_with_open_state(db, r))
     return d
 
@@ -237,7 +303,12 @@ def create_outlet(rid: int, data: OutletCreate, user: User = Depends(get_current
     # is blocked with 403; Growth allows 3, Pro 10, Founding trial = Growth.
     billing_service.require_entitlement(db, rid, "max_outlets")
     outlet = RestaurantOutlet(restaurant_id=rid, name=data.name, address=data.address,
-                              city=data.city, phone=data.phone)
+                              city=data.city, phone=data.phone,
+                              pickup_counter=data.pickup_counter,
+                              pickup_instructions=data.pickup_instructions,
+                              slot_capacity=data.slot_capacity,
+                              max_concurrent_orders=data.max_concurrent_orders,
+                              max_orders_per_15min=data.max_orders_per_15min)
     db.add(outlet)
     db.commit()
     db.refresh(outlet)
@@ -285,6 +356,51 @@ def export_orders_csv(rid: int, user: User = Depends(get_current_user),
                      f"{o.gst_paise},{o.total_paise},{o.created_at.isoformat() if o.created_at else ''}")
     return PlainTextResponse("\n".join(lines), media_type="text/csv",
                              headers={"Content-Disposition": f"attachment; filename=orders-{rid}.csv"})
+
+
+# ---------- Phase 1 — advertising / promotions (restaurant scope) ----------
+# The Super Admin creates/activates add-ons via /admin/addons; restaurants
+# see their own add-ons here and can request one (inactive until NahiQ
+# activates it). Creation is blocked while the addons_enabled flag is off.
+
+def _addon_out(a) -> dict:
+    return {"id": a.id, "restaurant_id": a.restaurant_id, "addon_type": a.addon_type,
+            "duration_days": a.duration_days, "price_paise": a.price_paise,
+            "starts_at": a.starts_at.isoformat() if a.starts_at else None,
+            "ends_at": a.ends_at.isoformat() if a.ends_at else None,
+            "is_active": a.is_active, "sponsored_badge": a.sponsored_badge}
+
+
+@router.get("/restaurants/{rid}/promotions")
+def list_restaurant_promotions(rid: int, user: User = Depends(get_current_user),
+                               db: Session = Depends(get_db)):
+    require_restaurant_access(rid, user, db)
+    from app.models import PromotionAddon
+    rows = (db.query(PromotionAddon).filter_by(restaurant_id=rid)
+            .order_by(PromotionAddon.id.desc()).all())
+    return [_addon_out(a) for a in rows]
+
+
+@router.post("/restaurants/{rid}/promotions", status_code=201)
+def request_restaurant_promotion(rid: int, data: dict, user: User = Depends(get_current_user),
+                                 db: Session = Depends(get_db)):
+    require_restaurant_access(rid, user, db)
+    from app.models import PlatformSetting, PromotionAddon
+    flag = db.query(PlatformSetting).filter_by(key="addons_enabled").first()
+    if not flag or (flag.value or "").strip().lower() not in ("true", "1", "yes"):
+        raise HTTPException(status_code=403,
+                            detail="Promotions are currently disabled by NahiQ (addons_enabled flag is off)")
+    if data.get("addon_type") not in ("featured", "zone", "sponsored"):
+        raise HTTPException(status_code=400, detail="addon_type must be featured, zone or sponsored")
+    addon = PromotionAddon(restaurant_id=rid, addon_type=data["addon_type"],
+                           duration_days=int(data.get("duration_days", 7)),
+                           price_paise=int(data.get("price_paise", 0)),
+                           sponsored_badge=bool(data.get("sponsored_badge", False)),
+                           is_active=False)
+    db.add(addon)
+    db.commit()
+    db.refresh(addon)
+    return _addon_out(addon)
 
 
 # ---------- Menus ----------

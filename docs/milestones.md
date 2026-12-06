@@ -266,6 +266,357 @@
   PENDING instead of moving money.
 - Full backend suite: 84 passed (79 + 5 new Phase 5 tests).
 
+## Phase 1 (enhancement) — Customisation, Ready-Time, Zones, Quick Pickup Pass ✅ DONE (2026-12-06)
+
+Migrations 010–012 (Postgres-compatible, `db/migrations/`):
+- **010_customisation.sql** — `customization_groups` (single|multi|text, required, min/max),
+  `customization_options` (extra price, availability, default, image), `customization_conditions`
+  (depends_on_option/group, selected|not_selected), `product_customization_groups` (attach + overrides),
+  `customization_templates` + `template_groups`/`template_options`,
+  `order_item_customizations` (names + prices snapshotted at order time).
+- **011_zones_capacity.sql** — `zones` (college|it_park|corporate|food_court|other, pickup points,
+  operating rules), `restaurant_zones`, `kitchen_capacity` (concurrent / per-15-min / staff /
+  counters / busy / paused), `prep_time_rules`, `scheduled_pickup_reservations`,
+  `pickup_passes` (SHA-256 hashes only — raw QR token / OTP never stored), `orders.pickup_mode` +
+  `orders.scheduled_pickup_at`.
+- **012_offers_images.sql** — `coupons.funding_source` (restaurant_funded|nahiq_funded) +
+  `image_url`; `image_assets` metadata (owner_type, kind logo|cover|gallery|product|variant|addon|
+  banner|offer|ad|cuisine|zone, storage_path, dimensions, alt text, sort order, is_public).
+
+Backend:
+- Customisation engine (`services/customisation.py`, `routers/customisations.py`): CRUD for
+  groups/options/conditions/templates, attach template to products (copy-on-attach — later edits
+  independent, conditions remapped to the copies), `GET /menu-items/{id}/customisations` returns
+  ONLY that product's groups, required first, with conditions; order-time validation (group/option
+  exists for the product, available, required present, min/max, conditions satisfied) + server-side
+  pricing — client totals rejected on mismatch.
+- Smart Ready-Time Engine (`services/ready_time.py`): estimate from live accepted/preparing orders,
+  per-item prep times (+ prep_time_rules overrides), kitchen capacity, staff/counters, busy mode,
+  scheduled orders in the window; overload → longer estimate, Quick Pickup disabled when it cannot
+  be met, suggested scheduled time. `GET /restaurants/{id}/ready-time` and
+  `GET /pickup/scheduled-availability` (only available 15-min windows).
+- Smart checkout: Quick Pickup default (no slot), Schedule for Later reveals date/time with only
+  available windows, revalidated before confirmation; scheduled orders reserve 15-min window
+  capacity (409 when full) and release it on cancel/reject.
+- Quick Pickup Pass: `POST /orders/{id}/pickup-pass` issues a single-use QR token + OTP when READY
+  (raw values returned once, hashes only stored); `POST /orders/{id}/pickup-verify-qr` verifies;
+  a second attempt is rejected (order no longer READY + pass consumed). OTP verification consumes
+  any unused pass too. `GET /orders/{id}/history` returns the status trail.
+- Zones (`routers/zones.py`): CRUD (Super Admin / City Manager), map restaurants, list restaurants
+  by zone, `zone_id` filter on `/restaurants/nearby` and `GET /restaurants`. Kitchen capacity +
+  prep-time rules endpoints (restaurant scope).
+- Images (`routers/images.py`): metadata CRUD, platform banners/cuisine/zone images (Super Admin);
+  signed-upload kinds extended (gallery, product, variant, addon, banner, offer, cuisine, zone).
+  Private files are never served via public URLs.
+- Coupons carry `funding_source`; restaurants expose `sponsored` (active sponsored add-on) in
+  discovery/list responses. Restaurant-facing promotions endpoints
+  (`GET/POST /restaurants/{id}/promotions` — request, NahiQ activates).
+- Full backend suite: 100 passed (84 existing + 16 new Phase 1 tests: customisation validation +
+  pricing, conditional questions incl. option-only conditions, template copy independence, ready-time overload, scheduled
+  overbooking prevention, QR/OTP single-use, status history, duplicate-order prevention, zones,
+  image metadata).
+- Live end-to-end smoke test (2026-12-06, temp SQLite DB, real uvicorn):
+  browse → customise (Size=Large → conditional "Choose a drink") → Quick
+  Pickup checkout → simulated payment → ACCEPTED → PREPARING → READY →
+  QR pickup pass → verified COLLECTED → second verification rejected (400);
+  server pricing ₹279 + 5% GST = ₹292.95; Idempotency-Key duplicate blocked.
+  38/38 steps passed. A real bug was found by the smoke test and fixed:
+  option-only conditions (no `depends_on_group_id`) never resolved — fixed
+  in `services/customisation.py` + mobile `CustomiseSheet`, with a new
+  regression test (`test_conditional_group_option_only_condition`).
+
+Customer mobile app (`apps/mobile`):
+- Bottom nav is exactly five items: Home, Explore, Cart, Orders, Account (Map/Search kept as
+  hidden routes, not tabs).
+- Home redesigned around the reference layout (zone/location header, greeting, search, category
+  circles, platform banner carousel when banners exist, near-you, quick pickup, restaurants with
+  offers, popular, popular dishes, Sponsored, favourites, recently viewed).
+- Explore: listing + cuisine categories + search/filters + sort (popularity, rating, price, ready
+  time) + veg/non-veg + currently-accepting + offers + distance within the selected zone.
+- Search screen: restaurant name, food item (dish-level results), cuisine, category; recent +
+  suggested searches, filters, sorting.
+- Restaurant details: favourite toggle, live ready-time estimate, available offers, pickup
+  instructions (counter), ratings + reviews, best sellers, only available items shown.
+- Product customisation: `CustomiseSheet` fetches ONLY that product's groups, required before
+  optional, single/multi/text, conditional questions working, dynamic price, required validation;
+  no groups → direct add. Cart lines carry images; editing customisations recalculates price.
+- Checkout redesigned (replaces the old screen): Quick Pickup default with dynamic ready time +
+  workload display, Schedule for Later reveals date/time only then, order summary with thumbnails,
+  pickup info, payment methods (UPI, cards, other online, Pay at Counter), full bill before payment,
+  processing / success / failure screens with retry, order confirmation. No promo banners in checkout.
+- Orders: live tracking, status history, QR/OTP pass when ready, support + cancellation per policy;
+  reorder re-checks availability and today's prices; reviews submit to the real API.
+- Account: My Orders, Favourites, Reorder, Ratings & Reviews, Notifications, My Profile, Payment
+  History, Help & Support, Account Settings.
+
+Restaurant dashboard (`apps/restaurant`):
+- Sidebar: Dashboard, Orders, Menu Management, Kitchen & Pickup, Offers & Coupons, Advertising,
+  Analytics & Reports, Customers, Outlet Management, Payments & Billing, Settings (existing pages
+  kept: Kitchen Display, Availability, Subscription, Staff, Onboarding).
+- Dashboard adds avg prep time, active offers, recent transactions. Orders show customisation
+  snapshots + pickup mode and verify by OTP or QR. Menu Management has the real Customisation
+  Builder (groups/options CRUD, reorder, enable/disable, customer preview, templates save/attach,
+  copy-on-attach) — the old localStorage-only groups are gone.
+- Kitchen & Pickup: operating hours, item prep-time rules, kitchen capacity, max orders per window,
+  pickup counters, busy mode, pause ordering, scheduled pickup limits.
+
+## Phase 2 (Growth) — Offers & Coupons, Advertising, Growth Analytics, Admin, Customer Account ✅ DONE (2026-12-06)
+
+Migration **013_phase2_growth.sql** (after 012): `offers` (%/fixed/BOGO/free-item, min/max discount,
+buy/free quantities, product/category/outlet/zone lists, eligibility, funding_source, banner image);
+coupon extension columns (max discount, first-order-only, per-customer limit, product/category/outlet/
+zone restrictions); `coupon_redemptions` ledger (applied|released — source of truth for limits and
+funding split); `orders.offer_id` + `orders.discount_funding_source`; `ad_packages` (5 seeded packages)
++ `ad_campaigns` (draft→pending_approval→approved/active, demo/paid payment, review reason) +
+`ad_events` (impression|click|menu_visit, real events only); `customer_favourite_items`.
+
+Backend:
+- Coupons/offers fully server-validated (`services/coupons.py`, `services/offers.py`): validity window,
+  min order, max-discount cap, total + per-customer limits, first-order-only, outlet/zone and
+  product/category restrictions. One discount per order — coupon OR offer, never both (400).
+  Redemption released (ledger + `used_count`) on cancellation and on payment failure (webhook).
+  Funding tracked separately restaurant-funded vs NahiQ-funded on every discount record; split in
+  growth analytics, CSV export and invoices (discount row labelled by funder).
+- Advertising (`routers/advertising.py`, `services/advertising.py`): packages are DB data (Local Boost
+  ₹499/7d, Featured ₹999/14d, Popular Choice ₹799/14d, Zone Sponsor ₹1,499/30d, Monthly Spotlight
+  ₹2,999/30d), never hardcoded in UI. Owners submit campaigns for approval (demo payment labelled
+  "demo — no real money moved"; live gateway path returns 503 without keys). Admin approval required
+  before live; rejection needs a reason. Sponsored restaurants get the "Sponsored" label on Home/
+  Explore from a live campaign as well as from a sponsored add-on. Events are recorded only for live
+  campaigns, from the mobile app — never fabricated. No ads in cart/checkout/payment/tracking.
+  `GET /advertising/restaurants/{id}/live` lets the app find the live campaign to record against.
+- Order preview + reorder preview (`services/order_service.py`): `POST /orders/preview` returns
+  server-computed subtotal/discount/GST/total (checkout no longer hardcodes 5% GST client-side);
+  `GET /orders/{id}/reorder-preview` re-checks availability, current prices and customisation options
+  and returns per-line status (available/changed/unavailable) with change text and new totals.
+- Growth analytics (`GET /analytics/restaurant/{id}/growth` + `export.csv`): repeat rate/customers,
+  prep-time trend, zone performance, funding split, campaign performance (redemptions, orders
+  generated, discount funded, campaign revenue, conversion rate), ad events; top items carry
+  thumbnails. `GET /restaurants` and `/restaurants/nearby` now also return `min_price_paise`
+  (cheapest available dish) — drives the Explore/Search "Price: low to high" sort.
+- Admin (`routers/admin.py`): platform promotions (NahiQ-funded coupons/offers), customer list +
+  detail (orders, favourites, redemptions, reviews, complaints), refunds list; refunds via
+  `POST /refunds` are never auto-issued — PENDING when no gateway is configured, with audit log.
+- Customers (`routers/customers.py`): favourite items CRUD + profile (display name, avatar, dietary
+  preference veg/non_veg/vegan/jain, date of birth). READY transition now creates an `order_ready`
+  notification carrying the order id, so the app can show the pickup counter + instructions.
+- Seed/demo images: verified-loading Unsplash photos per dish (24) and per restaurant cover (8) in
+  `services/seed_service.py` + `db/seed.sql`; every URL returned HTTP 200 when verified.
+- Tests: 21 new Phase 2 tests (coupon eligibility/limits, funding separation, redemption release on
+  cancel + payment failure, incompatible coupon+offer, ad approval flow, order preview server GST,
+  reorder preview diff, favourite items, profile + admin customer detail, platform promotions +
+  growth + CSV, READY notification, min-price/sponsored flag, live-campaign lookup + events).
+  Full backend suite: **121 passed** (100 existing + 21 new), verified 2026-12-06.
+  Verification found and fixed 7 bugs (see "Verification fixes" below); `py_compile`
+  clean on all backend files.
+
+Restaurant dashboard (`apps/restaurant`): Offers & Coupons rewritten as one page, three tabs
+(Offers / Coupons / Analytics) with banner upload + preview; Advertising rewritten against ad
+packages/campaigns (package cards from data, creative upload + preview, demo-payment labelling,
+status + real impressions/clicks/menu visits); Analytics adds a Campaigns & growth tab (funding
+split, repeat rate, prep-time trend, zone performance, campaign + ad performance) and CSV export;
+top-selling items show thumbnails.
+
+Super Admin (`apps/admin`): Ad Management (approve/reject with reason, package pricing/duration),
+Platform Promotions (NahiQ-funded, funding split shown), Customers (real list + detail page),
+Orders page gains a refunds section (reason required, audit-logged, PENDING when no gateway),
+Subscriptions gains Renew/Cancel actions, Banners & images (home banners, cuisine, zone images via
+the Phase 1 image endpoints).
+
+Customer mobile app (`apps/mobile`): Favourites now covers dishes (thumbnails, add/remove) as well
+as restaurants; Reorder shows the server diff (changed/unavailable lines, old→new prices, new
+totals) before anything is added; order detail shows item thumbnails and per-item stars in the
+review; restaurant page shows live offers (incl. NahiQ promotions), dish favourite hearts, review
+reporting, Sponsored label and real ad events; Home has a Live offers strip; Explore/Search price
+sort now works (server `min_price_paise`); order history shows thumbnails; checkout totals come
+from the server preview; Notifications lists real notifications with pickup counter + instructions
+on ready-to-collect; My Profile / Payment History / Account Settings are now real screens (the
+profile rows previously pointed at the wrong screens); Help & Support can raise a real support
+ticket and lists the customer's tickets; `SlotPicker.tsx` deleted (dead code).
+
+✅ Verified 2026-12-06 (after the Phase 2 build session): backend pytest **121 passed**;
+`npm run build` passes for website, restaurant and admin; mobile `npx tsc --noEmit` clean;
+live 20-step smoke test passed (offer + coupon → cart → order → cancel → redemption released →
+ad campaign → admin approve → Sponsored on Home → reorder price-change diff). Verification fixes
+applied in this pass: (1) `Order.order_number` AttributeError on the READY transition (used
+`getattr` fallback to the order id); (2) ad packages never persisted outside app startup because
+`ensure_ad_packages` only flushed — it now commits, and is called from campaign creation and
+package update; (3) `campaign_events` counted nothing because stored types are singular
+("impression") while the output keys are plural — mapped explicitly; (4) coupon test registered
+a second customer with the first customer's email — test fixed; (5) profile test read
+`cust["email"]` but `/auth/register` returns `{"access_token", "user": {...}}` — test fixed to
+`cust["user"]["email"]`; (6) min-price test listed an unverified restaurant — test now approves it
+first via the admin verify endpoint; (7) type errors fixed: api-client `signUpload` kind union
+missing `"ad"`, `AdminCustomerDetail.orders` (`Order[]` vs base `number`) via `Omit`, admin detail
+page rendering the orders array directly (now `.length`), mobile `C.primary` → `C.primaryPurple`
+and a nullable price passed to `inr()`. Commit: Phase 2 work + these fixes (local only, not pushed).
+
+## Phase 3 (Differentiation) — Break-Time Ordering, Advanced Capacity, Group Ordering, Advanced Zones, Personalised Promotions, Campaign Analytics ✅ DONE (2026-12-06)
+
+Migration **014_phase3.sql** (after 013): `kitchen_capacity` gains
+`throughput_prep_minutes_per_staff_15min` (default 30), `busy_reason`, `pause_message`;
+`offers` gains `target_audience` (all|lapsed|inactive) + `min_inactive_days` (default 14);
+`orders.attributed_campaign_id` (server-set only); `zones.banner_image_url`;
+new tables `zone_pickup_points` (name, lat/lng, instructions, sort order) and
+`group_orders` (token, organiser, deadline, OPEN|LOCKED|CANCELLED, order_id) +
+`group_order_items` (price at add time; checkout re-prices).
+
+Rules decided and documented in code (see `services/capacity.py`, `services/break_time.py`,
+`services/advertising.py`, `routers/group_orders.py`):
+- **Break-time fit** = ready-time estimate (Smart Ready-Time Engine, incl. live queue + busy mode)
+  + travel ETA (geo service) + 5-min pickup buffer. A restaurant whose total exceeds the break is
+  NEVER recommended; when none fits, the API says so honestly with the nearest alternatives and
+  their times. Options: 15/30/45/60 min.
+- **Capacity bucket** = one 15-min window; capacity is the smaller of `max_orders_per_15min` and
+  staff prep capacity (`staff_count × throughput_prep_minutes_per_staff_15min` prep-minutes).
+  One order's prep load is its longest line's prep time (parallel-kitchen assumption). Quick
+  Pickup and scheduled orders both reserve the bucket; cancelling/rejecting releases it
+  (quick orders stop being active; scheduled reservations flip to `released`).
+- **Group ordering**: view is public via `/group/{token}`; adding items needs login (never
+  anonymous checkout); the organiser checks out and pays once. Every add re-validates like a
+  normal order line (availability, current price, customisations). Adds blocked after the
+  deadline or after lock. Checkout re-prices at current menu prices; order lines snapshot the
+  checkout prices.
+- **Campaign attribution (honest rule)**: an order counts as campaign-attributed ONLY when the
+  ordering customer recorded an impression/click/menu_visit for that campaign on the same UTC
+  calendar day, before placing the order (most recent event wins). Stored on
+  `Order.attributed_campaign_id` at order creation; never set from the client.
+- **Targeted promotions**: `lapsed` = has ordered before AND last order ≥ min_inactive_days ago;
+  `inactive` = no (non-cancelled) order in the last min_inactive_days (includes never-ordered).
+  Enforced server-side in `validate_offer` and in recommendations surfacing.
+
+Backend:
+- `services/capacity.py` (new): bucket floor/load, prep-load per order, `bucket_has_room` /
+  `check_bucket_or_raise`, queue position, `live_capacity` (next 8 buckets), next available
+  scheduled time. `services/ready_time.py`: estimate now returns `queue_position`,
+  `orders_ahead`, `prep_minutes`, `current_bucket`, and a full bucket also blocks Quick Pickup.
+  `services/order_service.py`: scheduled orders get the prep-bucket check (409 with reason);
+  attribution is recorded at order creation.
+- `services/break_time.py` (new) + `GET /restaurants/break-time-fit` and `break_minutes` on
+  `GET /restaurants/nearby` (each restaurant gets `break_fit` with `fit_label`).
+- `routers/group_orders.py` (new): create / public view / mine / add item / organiser-only
+  remove / organiser-only checkout / cancel.
+- Zones (`routers/zones.py`): structured pickup-point CRUD, `GET /zones/{id}/offers`
+  (zone-specific offers), banner URL, live capacity
+  `GET /restaurants/{id}/kitchen-capacity/live` (restaurant-scoped; customers get 403).
+- `services/recommendations.py` (new) + `GET /recommendations/personalised`: top dishes/cuisines/
+  restaurants from real order history ("Because you ordered Biryani"); no-history fallback to
+  popular/zone offers, honestly labelled.
+- `services/advertising.py`: `campaign_analytics` (daily impressions/clicks/menu visits, CTR,
+  attributed orders/revenue, spend vs revenue, best creative) + `platform_campaign_analytics`;
+  `GET /advertising/campaigns/{id}/analytics` (restaurant scope) and `GET /admin/ads/analytics`.
+- Tests: 15 new Phase 3 tests in `backend/tests/test_phase3.py` (break-time fit/exclusion/
+  busy-mode, bucket prep overbooking + queue position + scheduled release on cancel, live
+  capacity view, group flow/lock/deadline/re-price/organiser-only, zone pickup points/offers/
+  rules, personalised history + no-history fallback, lapsed-target enforcement, campaign
+  analytics + honest attribution). Full backend suite: **136 passed** (121 existing + 15 new).
+  Verification fixed 1 bug in this pass: `ready_time` crashed (`'str' object has no attribute
+  'isoformat'`) when a full bucket set `suggested_scheduled_time` as a string — it now keeps the
+  datetime until serialisation; plus a test fix (break-time far restaurant sits outside the
+  default 4 km radius, so the test passes `radius_km=8`).
+
+Restaurant dashboard (`apps/restaurant`): Kitchen & Pickup gains a live capacity card (next 8
+buckets, queue, busy reason, pause message), throughput-per-staff input, busy-reason and pause-
+message fields, and per-item prep-time rules with remove; Advertising gains per-campaign analytics
+(daily series, CTR, attributed orders/revenue, spend vs revenue, best creative, attribution rule).
+
+Super Admin (`apps/admin`): new Zones page (create/edit zones, pickup points, assign/remove
+restaurants, rules, banner) in the nav; Platform Promotions offer form gains target audience
+(lapsed/inactive) + minimum inactive days; Ad Management gains platform-wide campaign analytics.
+
+Customer mobile app (`apps/mobile`): Home/Explore break-time picker (15/30/45/60) + "Fits my
+break only" filter, fit line on restaurant cards ("Ready in ~18 min — fits your 30-min break"),
+zone info panel (pickup points + hours) when a zone is selected, personalised "Because you
+ordered …" offers strip, restaurant page shows break fit + kitchen queue position + "Start a
+group order" (deadline 1 h, shareable link), new `/group/{token}` screen (public view, login to
+add, organiser-only checkout), route planner shows zone pickup points as markers + list.
+
+✅ Verified 2026-12-06 (after the Phase 3 build session): backend pytest **136 passed**;
+`npm run build` passes for website, restaurant and admin; mobile `npx tsc --noEmit` clean;
+live smoke test passed (30-min break → only fitting restaurants → group order created, second
+customer added 2× Dosa, organiser checked out → capacity bucket blocked a second Biryani
+Quick Pickup with 422 + next scheduled time → campaign analytics showed the real 2 impressions /
+1 click / 1 menu visit, CTR 50%, spend ₹999). No servers left running; secret grep clean
+(only pre-existing demo/test passwords). Commit: Phase 3 work (local only, not pushed).
+
+## Phase 4 (Scale) — Multi-Outlet, Advanced Reports, Integrations, Loyalty, Automated Marketing ✅ DONE (2026-12-06)
+
+Migration **015_phase4_scale.sql** (after 014): `menu_items.cost_price_paise`
+(optional — margin in reports only when set); `restaurant_outlets` gains
+`pickup_counter`, `pickup_instructions`, `slot_capacity`,
+`max_concurrent_orders`, `max_orders_per_15min`; new tables
+`outlet_item_overrides` (price/availability per outlet),
+`outlet_hours`, `outlet_staff`, `webhook_endpoints` +
+`webhook_deliveries` (outbox), `aggregator_credentials` +
+`aggregator_orders`, `loyalty_accounts` + `loyalty_transactions`,
+`marketing_campaigns` + `marketing_sends`, `scheduled_report_exports`;
+`orders` gains `points_earned`, `points_redeemed`,
+`points_discount_paise`, `source` (nahiq|aggregator); loyalty rates seeded
+in `platform_settings` (`loyalty_earn_paise_per_point`=1000,
+`loyalty_point_value_paise`=100, `loyalty_max_redeem_percent`=20).
+
+- **A. Multi-outlet** — plan limits kept and verified (Starter 1 / Growth 3 /
+  Pro 10, `billing.require_entitlement`). Per-outlet price/availability
+  overrides are applied server-side at order time (the outlet price is
+  what the customer pays); per-outlet hours, capacity and pickup counters;
+  per-outlet staff assignment (must already be restaurant staff); outlet
+  switching in the restaurant dashboard (Orders/KDS/Reports scope to the
+  selected outlet); outlet-level analytics; customer app shows the outlet
+  with its own hours/capacity and pickup instructions, and orders are tied
+  to the outlet. Per-outlet capacity is enforced independently (15-min
+  order count + per-outlet slot count — other outlets never count).
+- **B. Advanced reports** — restaurant: sales (daily/weekly/monthly),
+  item performance (revenue + quantity + margin only when a cost price is
+  set), peak hours, zone performance, customer cohorts/repeat rate,
+  discount funding split (restaurant vs NahiQ, from the redemption ledger),
+  scheduled exports (CSV download now; email export only when an email
+  provider is configured — the record says `email_status: not_configured`
+  while `RESEND_API_KEY` is absent). Admin: platform GMV, orders, revenue
+  by city/zone, restaurant ranking, subscription MRR, ad revenue (paid
+  campaigns only — demo campaigns counted separately, never mixed), refund
+  rate, acceptance rate. All figures from real DB queries; date-range
+  filters everywhere; `?format=csv` on every report.
+- **C. Integrations** — outbound webhooks with HMAC-SHA256 signatures
+  (`X-NahiQ-Signature`, `X-NahiQ-Event`) and a real outbox + retry job
+  (5 attempts; backoff 1m/5m/15m/60m/240m; then `failed`), never
+  fire-and-forget — see `docs/integrations.md`. Aggregator intake: signed
+  inbound `order.created`, deduped by `(aggregator, external_order_id)`,
+  priced from NahiQ's menu, lands as `PENDING_ACCEPTANCE`. This is a
+  **generic** route — NOT a live Zomato/Swiggy integration. KDS: audible
+  new-order alert toggle (Web Audio beep, no external dependency) and a
+  print-friendly order ticket. Note: webhook delivery bypasses any egress
+  proxy (`trust_env=False`) so localhost/test targets are reachable.
+- **D. Loyalty** — 1 point per ₹10 paid (rate in `platform_settings`,
+  never hardcoded), 1 point = ₹1, at most 20% of the subtotal per order
+  (both configurable by Super Admin). Points are earned only on PAID
+  orders (idempotent), deducted only on successful payment, and refunded
+  on cancellation/rejection/refund (earned points reversed too).
+  Tiers from trailing-90-day paid spend: Regular < ₹5,000, Gold
+  ₹5,000–19,999, Platinum ≥ ₹20,000. Gold/Platinum birthday-month coupon
+  is delivered by a `birthday` marketing campaign with `min_tier: Gold`.
+  Balance + tier + history visible in the mobile Account screen; points
+  redeemable at checkout with server-side validation.
+- **E. Automated marketing** — admin creates campaigns (`lapsed`,
+  `first_order`, `birthday`, `welcome`) with audience rules, coupon
+  template and pause/resume; the job (`POST /integrations/jobs/run-marketing`
+  or `python -m app.jobs.marketing_campaigns`) evaluates real customer
+  data, creates a per-customer coupon + in-app notification, and records
+  a send with status `queued`. Frequency cap enforced: max 1 message per
+  customer per campaign per 7 days, plus a UNIQUE
+  `(campaign, user, period_key)` constraint — a re-run sends nothing new.
+  Email/SMS stay behind the provider interface: in demo mode nothing is
+  claimed as sent.
+- **Verification (2026-12-06):** backend `pytest`: **151 passed**
+  (136 existing + 15 new Phase 4). `npm run build` passes for website,
+  restaurant and admin; mobile `npx tsc --noEmit` clean. Live 21-step
+  smoke test passed (script: `/tmp/nahiq-phase4-smoke.py`, not committed):
+  second outlet at a different price → order at the outlet price →
+  webhook registered → order → webhook delivered with a valid HMAC
+  signature → points earned (12) → 10 points redeemed at checkout →
+  marketing job queued a coupon for the lapsed customer only → second run
+  queued nothing → sales + platform reports matched the real orders
+  (GMV ₹493.50). No servers left running; secret grep clean.
+
 ## Milestones 5–9 — STILL TO DO
 - **M5 — Cart, pickup & order creation hardening:** server-side variant/add-on
   pricing, coupon endpoint + validation, cart API in the mobile app (currently

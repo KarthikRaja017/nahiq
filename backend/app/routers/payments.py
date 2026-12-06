@@ -26,6 +26,7 @@ from app.core.deps import (forbid_limited_restaurant_staff, get_current_user,
 from app.models import Order, Payment, PaymentTransaction, Refund, User
 from app.schemas import RefundCreate
 from app.services import order_service
+from app.services.coupons import release_redemption
 from app.services.invoices import generate_order_invoice
 
 router = APIRouter(tags=["payments"])
@@ -201,6 +202,10 @@ async def webhook(request: Request, db: Session = Depends(get_db),
     payment.status = new_status
     payment.provider_payment_id = payload.get("provider_payment_id")
     _set_payment_status(db, order, new_status)
+    if new_status == "FAILED":
+        # Payment failed: the coupon/offer redemption is released so the
+        # customer can use it again (same rule as cancellation).
+        release_redemption(db, order.id)
     db.add(PaymentTransaction(payment_id=payment.id, order_id=order.id, provider=provider,
                               provider_event_id=event_id, event_type=event_type,
                               amount_paise=payload.get("amount_paise", order.total_paise),
@@ -208,6 +213,12 @@ async def webhook(request: Request, db: Session = Depends(get_db),
     if new_status == "PAID":
         # Phase 2: a paid order gets its GST invoice (idempotent).
         generate_order_invoice(db, order, payment_reference=payment.provider_payment_id)
+        # Phase 4 (Scale): loyalty earn + redeemed-points deduction, and
+        # the payment.verified outbound webhook event.
+        from app.services import loyalty as loyalty_service
+        from app.services import webhooks as webhook_service
+        loyalty_service.mark_paid(db, order)
+        webhook_service.enqueue_order_event(db, order, "payment.verified")
     db.commit()
     return {"received": True, "duplicate": False, "payment_status": new_status}
 
@@ -233,6 +244,12 @@ def simulate_paid(order_id: int, user: User = Depends(get_current_user), db: Ses
     # Phase 2: simulated-paid also generates the GST invoice, so the flow
     # is testable end-to-end before a live gateway exists.
     generate_order_invoice(db, order, payment_reference=payment.provider_payment_id)
+    # Phase 4 (Scale): loyalty earn + redeemed-points deduction, and the
+    # payment.verified outbound webhook event.
+    from app.services import loyalty as loyalty_service
+    from app.services import webhooks as webhook_service
+    loyalty_service.mark_paid(db, order)
+    webhook_service.enqueue_order_event(db, order, "payment.verified")
     db.commit()
     return {"order_id": order.id, "payment_status": "PAID", "provider": "simulated"}
 
@@ -280,6 +297,10 @@ def create_refund(data: RefundCreate, user: User = Depends(get_current_user),
     order.status = "REFUNDED"
     order_service._record_history(db, order, "REFUND_PENDING", "REFUNDED", user.id, data.reason)
     order.payment_status = "REFUNDED" if amount >= order.total_paise else "PARTIALLY_REFUNDED"
+    # Phase 4 (Scale): loyalty — redeemed points come back, earned points
+    # are reversed (idempotent per order).
+    from app.services import loyalty as loyalty_service
+    loyalty_service.refund_for_cancelled_order(db, order)
     if payment:
         payment.status = order.payment_status
     log_audit(db, user.id, "order.refund", "order", order.id,

@@ -46,6 +46,7 @@ export default function RootLayout() {
             <Stack.Screen name="restaurant/[id]" options={{ headerShown: true, title: "Restaurant" }} />
             <Stack.Screen name="cart" options={{ headerShown: true, title: "Your cart" }} />
             <Stack.Screen name="route-planner" options={{ headerShown: true, title: "On the way" }} />
+            <Stack.Screen name="group/[token]" options={{ headerShown: true, title: "Group order" }} />
             <Stack.Screen name="checkout" options={{ headerShown: true, title: "Checkout" }} />
             <Stack.Screen name="orders/[id]" options={{ headerShown: true, title: "Order details" }} />
             <Stack.Screen name="favourites" options={{ headerShown: true, title: "Favourites" }} />

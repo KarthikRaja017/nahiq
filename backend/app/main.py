@@ -15,10 +15,12 @@ from slowapi.errors import RateLimitExceeded
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
 from app.core.rate_limit import limiter
-from app.routers import (admin, analytics, auth, carts, coupons, customers,
-                         discovery, notifications, orders, payments, pickup,
-                         restaurants, reviews, seed, subscriptions, uploads,
-                         waitlist)
+from app.routers import (admin, advertising, analytics, auth, carts, coupons,
+                         customers, customisations, discovery, group_orders,
+                         images, integrations, loyalty, marketing, notifications, offers, orders, outlets, payments,
+                         pickup, recommendations, restaurants, reports, reviews, seed,
+                         subscriptions, uploads, waitlist, zones)
+from app.services.advertising import ensure_ad_packages
 from app.services.seed_service import ensure_plans
 
 WEAK_SECRETS = {"", "dev-secret-change-me", "dev-only-secret-change-in-production",
@@ -45,6 +47,7 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         ensure_plans(db)
+        ensure_ad_packages(db)
         db.commit()
     finally:
         db.close()
@@ -78,6 +81,8 @@ app.include_router(restaurants.router, prefix="/api/v1")
 app.include_router(customers.router, prefix="/api/v1")
 app.include_router(carts.router, prefix="/api/v1")
 app.include_router(coupons.router, prefix="/api/v1")
+app.include_router(offers.router, prefix="/api/v1")
+app.include_router(advertising.router, prefix="/api/v1")
 app.include_router(waitlist.router, prefix="/api/v1")
 app.include_router(pickup.router, prefix="/api/v1")
 app.include_router(orders.router, prefix="/api/v1")
@@ -89,6 +94,18 @@ app.include_router(reviews.router, prefix="/api/v1")
 app.include_router(notifications.router, prefix="/api/v1")
 app.include_router(seed.router, prefix="/api/v1")
 app.include_router(uploads.router, prefix="/api/v1")
+# Phase 1: customisations, zones/capacity, image metadata.
+app.include_router(customisations.router, prefix="/api/v1")
+app.include_router(zones.router, prefix="/api/v1")
+app.include_router(images.router, prefix="/api/v1")
+app.include_router(group_orders.router, prefix="/api/v1")
+app.include_router(recommendations.router, prefix="/api/v1")
+# Phase 4 (Scale): outlets, loyalty, reports, integrations, marketing.
+app.include_router(outlets.router, prefix="/api/v1")
+app.include_router(loyalty.router, prefix="/api/v1")
+app.include_router(reports.router, prefix="/api/v1")
+app.include_router(integrations.router, prefix="/api/v1")
+app.include_router(marketing.router, prefix="/api/v1")
 
 
 @app.get("/health")

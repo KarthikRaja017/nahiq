@@ -25,7 +25,10 @@ router = APIRouter(prefix="/uploads", tags=["uploads"])
 MAX_BYTES = 5 * 1024 * 1024
 IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 PDF_TYPE = "application/pdf"
-KIND_DIRS = {"menu": "menu", "logo": "logo", "cover": "cover", "fssai": "docs"}
+KIND_DIRS = {"menu": "menu", "logo": "logo", "cover": "cover", "fssai": "docs",
+             "gallery": "gallery", "product": "menu", "variant": "menu",
+             "addon": "menu", "banner": "banners", "offer": "offers",
+             "cuisine": "cuisines", "zone": "zones"}
 
 
 def _clean_filename(filename: str) -> str:

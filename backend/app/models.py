@@ -182,6 +182,12 @@ class RestaurantOutlet(Base, TimestampMixin):
     city = Column(String(100))
     phone = Column(String(20))
     is_active = Column(Boolean, default=True)
+    # Phase 4 (Scale): per-outlet pickup counter/instructions/capacity.
+    pickup_counter = Column(String(100))
+    pickup_instructions = Column(Text)
+    slot_capacity = Column(Integer, default=10, nullable=False)
+    max_concurrent_orders = Column(Integer, default=10, nullable=False)
+    max_orders_per_15min = Column(Integer, default=5, nullable=False)
     deleted_at = Column(DateTime)
     restaurant = relationship("Restaurant", back_populates="outlets")
 
@@ -239,6 +245,8 @@ class MenuItem(Base, TimestampMixin):
     is_veg = Column(Boolean, default=True)
     is_available = Column(Boolean, default=True)
     prep_time_minutes = Column(Integer, default=15)
+    # Phase 4 (Scale): optional cost price — margin in reports only when set.
+    cost_price_paise = Column(Integer)
     image_url = Column(String(500))
     sort_order = Column(Integer, default=0)
     deleted_at = Column(DateTime)
@@ -366,10 +374,24 @@ class Order(Base, TimestampMixin):
     # Phase 4 — coupon applied server-side (never trusted from the client).
     coupon_code = Column(String(50))
     discount_paise = Column(Integer, default=0, nullable=False)
+    # Phase 2 — offer applied (mutually exclusive with coupon_code) and
+    # who funded the discount (split in analytics + invoices, never mixed).
+    offer_id = Column(Integer, ForeignKey("offers.id", ondelete="SET NULL"))
+    discount_funding_source = Column(String(20), default="restaurant_funded", nullable=False)
     idempotency_key = Column(String(255), index=True)
     rejection_reason = Column(Text)
     cancellation_reason = Column(Text)
     pickup_time = Column(DateTime)
+    # Phase 1 — Quick Pickup (default, no slot) vs scheduled pickup.
+    pickup_mode = Column(String(20), default="quick", nullable=False)
+    scheduled_pickup_at = Column(DateTime)
+    # Phase 3 campaign attribution (server-set only, see services/advertising).
+    attributed_campaign_id = Column(Integer, ForeignKey("ad_campaigns.id", ondelete="SET NULL"))
+    # Phase 4 (Scale): loyalty on this order + origin (nahiq|aggregator).
+    points_earned = Column(Integer, default=0, nullable=False)
+    points_redeemed = Column(Integer, default=0, nullable=False)
+    points_discount_paise = Column(Integer, default=0, nullable=False)
+    source = Column(String(20), default="nahiq", nullable=False)
     deleted_at = Column(DateTime)
     __table_args__ = (UniqueConstraint("user_id", "idempotency_key", name="uq_orders_user_idempotency"),
                       Index("ix_orders_restaurant_status", "restaurant_id", "status"))
@@ -626,6 +648,17 @@ class Coupon(Base, TimestampMixin):
     valid_from = Column(DateTime)
     valid_until = Column(DateTime)
     is_active = Column(Boolean, default=True, nullable=False)
+    # Phase 1 — who funds the offer: the restaurant, or NahiQ.
+    funding_source = Column(String(20), default="restaurant_funded", nullable=False)
+    image_url = Column(String(500))
+    # Phase 2 — rules enforced server-side in services/coupons.py.
+    max_discount_paise = Column(Integer)  # cap on the discount (None = no cap)
+    first_order_only = Column(Boolean, default=False, nullable=False)
+    per_customer_limit = Column(Integer)  # max redemptions per customer (None = unlimited)
+    product_ids = Column(Text)  # JSON array of menu_item ids (empty = all)
+    category_ids = Column(Text)  # JSON array of menu_category ids
+    outlet_ids = Column(Text)  # JSON array of restaurant_outlet ids
+    zone_ids = Column(Text)  # JSON array of zone ids (uuid strings)
     created_by = Column(Integer, ForeignKey("users.id"))
     __table_args__ = (UniqueConstraint("code", "restaurant_id", name="uq_coupons_code_restaurant"),)
 
@@ -674,3 +707,477 @@ class PlatformSetting(Base, TimestampMixin):
     key = Column(String(100), unique=True, nullable=False)
     value = Column(Text)
     description = Column(Text)
+
+
+# ---------- Phase 1 (db/migrations/010_customisation.sql,
+# 011_zones_capacity.sql, 012_offers_images.sql) ----------
+# New tables use String UUID ids (per the Phase 1 spec); the legacy
+# ItemCustomisationGroup table above is kept for compatibility.
+
+def _uuid():
+    import uuid as _uuid_mod
+    return str(_uuid_mod.uuid4())
+
+
+class CustomizationGroup(Base, TimestampMixin):
+    __tablename__ = "customization_groups"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    description = Column(Text)
+    selection_type = Column(String(20), default="single", nullable=False)  # single|multi|text
+    required = Column(Boolean, default=False, nullable=False)
+    min_selections = Column(Integer, default=0, nullable=False)
+    max_selections = Column(Integer)
+    display_order = Column(Integer, default=0, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+
+class CustomizationOption(Base, TimestampMixin):
+    __tablename__ = "customization_options"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    group_id = Column(String(36), ForeignKey("customization_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    extra_price_paise = Column(Integer, default=0, nullable=False)
+    is_available = Column(Boolean, default=True, nullable=False)
+    is_default = Column(Boolean, default=False, nullable=False)
+    display_order = Column(Integer, default=0, nullable=False)
+    image_url = Column(String(500))
+
+
+class CustomizationCondition(Base, TimestampMixin):
+    __tablename__ = "customization_conditions"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    group_id = Column(String(36), ForeignKey("customization_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    depends_on_option_id = Column(String(36), ForeignKey("customization_options.id", ondelete="CASCADE"))
+    depends_on_group_id = Column(String(36), ForeignKey("customization_groups.id", ondelete="CASCADE"))
+    operator = Column(String(20), default="selected", nullable=False)  # selected|not_selected
+
+
+class ProductCustomizationGroup(Base, TimestampMixin):
+    __tablename__ = "product_customization_groups"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    menu_item_id = Column(Integer, ForeignKey("menu_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_id = Column(String(36), ForeignKey("customization_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    display_order = Column(Integer, default=0, nullable=False)
+    overrides = Column(Text)  # JSON string
+    __table_args__ = (UniqueConstraint("menu_item_id", "group_id", name="uq_product_custom_group"),)
+
+
+class CustomizationTemplate(Base, TimestampMixin):
+    __tablename__ = "customization_templates"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    is_shared = Column(Boolean, default=False, nullable=False)
+
+
+class TemplateGroup(Base, TimestampMixin):
+    __tablename__ = "template_groups"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    template_id = Column(String(36), ForeignKey("customization_templates.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_id = Column(String(36), ForeignKey("customization_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    display_order = Column(Integer, default=0, nullable=False)
+    __table_args__ = (UniqueConstraint("template_id", "group_id", name="uq_template_group"),)
+
+
+class TemplateOption(Base, TimestampMixin):
+    __tablename__ = "template_options"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    template_id = Column(String(36), ForeignKey("customization_templates.id", ondelete="CASCADE"), nullable=False, index=True)
+    option_id = Column(String(36), ForeignKey("customization_options.id", ondelete="CASCADE"), nullable=False, index=True)
+    display_order = Column(Integer, default=0, nullable=False)
+    __table_args__ = (UniqueConstraint("template_id", "option_id", name="uq_template_option"),)
+
+
+class OrderItemCustomization(Base, TimestampMixin):
+    """Snapshot of one selection on a historical order line — names and
+    prices frozen at order time so menu edits never rewrite history."""
+    __tablename__ = "order_item_customizations"
+    id = Column(Integer, primary_key=True)
+    order_item_id = Column(Integer, ForeignKey("order_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_name = Column(String(255), nullable=False)
+    option_name = Column(String(255))
+    extra_price_paise = Column(Integer, default=0, nullable=False)
+    quantity = Column(Integer, default=1, nullable=False)
+
+
+class Zone(Base, TimestampMixin):
+    __tablename__ = "zones"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    name = Column(String(255), nullable=False)
+    slug = Column(String(255), unique=True, nullable=False, index=True)
+    type = Column(String(20), default="other", nullable=False)  # college|it_park|corporate|food_court|other
+    city = Column(String(100))
+    area = Column(String(100))
+    latitude = Column(Float)
+    longitude = Column(Float)
+    pickup_points = Column(Text)  # JSON string (legacy; zone_pickup_points table is canonical in Phase 3)
+    operating_rules = Column(Text)  # JSON string
+    banner_image_url = Column(String(500))
+    is_active = Column(Boolean, default=True, nullable=False)
+
+
+class RestaurantZone(Base, TimestampMixin):
+    __tablename__ = "restaurant_zones"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    zone_id = Column(String(36), ForeignKey("zones.id", ondelete="CASCADE"), nullable=False, index=True)
+    __table_args__ = (UniqueConstraint("restaurant_id", "zone_id", name="uq_restaurant_zone"),)
+
+
+class KitchenCapacity(Base, TimestampMixin):
+    __tablename__ = "kitchen_capacity"
+    id = Column(Integer, primary_key=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
+    max_concurrent_orders = Column(Integer, default=10, nullable=False)
+    max_orders_per_15min = Column(Integer, default=5, nullable=False)
+    staff_count = Column(Integer, default=2, nullable=False)
+    counter_count = Column(Integer, default=1, nullable=False)
+    busy_mode = Column(Boolean, default=False, nullable=False)
+    ordering_paused = Column(Boolean, default=False, nullable=False)
+    # Phase 3: prep-minutes throughput per staff member per 15-min bucket
+    # (capacity engine) + human-readable reasons shown to customers.
+    throughput_prep_minutes_per_staff_15min = Column(Integer, default=30, nullable=False)
+    busy_reason = Column(Text)
+    pause_message = Column(Text)
+
+
+class PrepTimeRule(Base, TimestampMixin):
+    __tablename__ = "prep_time_rules"
+    id = Column(Integer, primary_key=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    menu_item_id = Column(Integer, ForeignKey("menu_items.id", ondelete="CASCADE"))
+    category = Column(String(255))
+    base_prep_minutes = Column(Integer, nullable=False)
+
+
+class ScheduledPickupReservation(Base, TimestampMixin):
+    __tablename__ = "scheduled_pickup_reservations"
+    id = Column(Integer, primary_key=True)
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    slot_start = Column(DateTime, nullable=False)
+    capacity_reserved = Column(Integer, default=1, nullable=False)
+    status = Column(String(20), default="reserved", nullable=False)  # reserved|released|fulfilled
+
+
+class PickupPass(Base, TimestampMixin):
+    """Hashed single-use Quick Pickup Pass. Only SHA-256 hashes are
+    stored; the raw QR token / OTP is shown once (to the customer) and
+    never stored. A pass is used at most once — a second verification
+    attempt is rejected because the order is no longer READY and the
+    pass is already used."""
+    __tablename__ = "pickup_passes"
+    id = Column(Integer, primary_key=True)
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True)
+    qr_token_hash = Column(String(64))
+    otp_hash = Column(String(64))
+    method = Column(String(20), default="otp", nullable=False)  # otp|qr
+    used_at = Column(DateTime)
+    verified_by = Column(Integer, ForeignKey("users.id"))
+
+
+class ImageAsset(Base, TimestampMixin):
+    __tablename__ = "image_assets"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    owner_type = Column(String(50), nullable=False)  # restaurant|menu_item|coupon|zone|platform
+    owner_id = Column(String(36), nullable=False, index=True)
+    kind = Column(String(20), nullable=False)  # logo|cover|gallery|product|variant|addon|banner|offer|ad|cuisine|zone
+    storage_path = Column(String(500), nullable=False)
+    url = Column(String(500))
+    width = Column(Integer)
+    height = Column(Integer)
+    alt_text = Column(String(255))
+    sort_order = Column(Integer, default=0, nullable=False)
+    is_public = Column(Boolean, default=True, nullable=False)
+
+
+# ---------- Phase 2 (Growth) — db/migrations/013_phase2_growth.sql ----------
+
+class Offer(Base, TimestampMixin):
+    """Restaurant or NahiQ-funded offer. discount_type:
+    percent (% of eligible subtotal) | fixed (paise off) |
+    bogo (buy buy_quantity, get free_quantity cheapest eligible free) |
+    free_item (one free_item_id free). product/category/outlet/zone
+    lists are JSON arrays; empty/null = no restriction. A platform offer
+    has restaurant_id NULL and funding_source nahiq_funded (Super Admin
+    only) — it appears to customers as a NahiQ promotion."""
+    __tablename__ = "offers"
+    id = Column(Integer, primary_key=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), index=True)
+    name = Column(String(255), nullable=False)
+    description = Column(Text)
+    discount_type = Column(String(20), nullable=False)  # percent|fixed|bogo|free_item
+    discount_value = Column(Integer, default=0, nullable=False)
+    min_order_paise = Column(Integer, default=0, nullable=False)
+    max_discount_paise = Column(Integer)
+    buy_quantity = Column(Integer)
+    free_quantity = Column(Integer)
+    free_item_id = Column(Integer, ForeignKey("menu_items.id", ondelete="SET NULL"))
+    product_ids = Column(Text)  # JSON array
+    category_ids = Column(Text)  # JSON array
+    outlet_ids = Column(Text)  # JSON array
+    zone_ids = Column(Text)  # JSON array (uuid strings)
+    customer_eligibility = Column(String(20), default="all", nullable=False)  # all|first_order|returning
+    valid_from = Column(DateTime)
+    valid_until = Column(DateTime)
+    funding_source = Column(String(20), default="restaurant_funded", nullable=False)
+    image_url = Column(String(500))
+    is_active = Column(Boolean, default=True, nullable=False)
+    # Phase 3 targeted promotions: all|lapsed|inactive + min_inactive_days.
+    target_audience = Column(String(20), default="all", nullable=False)
+    min_inactive_days = Column(Integer, default=14, nullable=False)
+    created_by = Column(Integer, ForeignKey("users.id"))
+
+
+class CouponRedemption(Base, TimestampMixin):
+    """Ledger row for every coupon/offer actually applied to an order.
+    status=applied while the order is live; released when the order is
+    cancelled/rejected or its payment fails (used_count decremented at
+    the same time). funding_source is copied per row — reports sum
+    restaurant-funded and NahiQ-funded separately, never mixed."""
+    __tablename__ = "coupon_redemptions"
+    id = Column(Integer, primary_key=True)
+    coupon_id = Column(Integer, ForeignKey("coupons.id", ondelete="SET NULL"))
+    offer_id = Column(Integer, ForeignKey("offers.id", ondelete="SET NULL"))
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="SET NULL"))
+    discount_paise = Column(Integer, default=0, nullable=False)
+    funding_source = Column(String(20), default="restaurant_funded", nullable=False)
+    status = Column(String(20), default="applied", nullable=False)  # applied|released
+    released_at = Column(DateTime)
+
+
+class AdPackage(Base, TimestampMixin):
+    """Advertising package — data, never hardcoded in UI logic.
+    code: local_boost|featured|popular_choice|zone_sponsor|monthly_spotlight."""
+    __tablename__ = "ad_packages"
+    id = Column(Integer, primary_key=True)
+    code = Column(String(50), unique=True, nullable=False)
+    name = Column(String(255), nullable=False)
+    description = Column(Text)
+    price_paise = Column(Integer, default=0, nullable=False)
+    duration_days = Column(Integer, default=7, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+
+class AdCampaign(Base, TimestampMixin):
+    """A restaurant's ad campaign. Status flow:
+    draft -> pending_approval -> approved -> active (live, within dates)
+    -> expired; rejected (with reason) and cancelled are terminal.
+    payment_status=demo while no live gateway is configured — the demo
+    path is labelled as such everywhere it surfaces."""
+    __tablename__ = "ad_campaigns"
+    id = Column(Integer, primary_key=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    package_id = Column(Integer, ForeignKey("ad_packages.id", ondelete="SET NULL"))
+    package_code = Column(String(50), nullable=False)
+    outlet_id = Column(Integer, ForeignKey("restaurant_outlets.id", ondelete="SET NULL"))
+    zone_id = Column(String(36), ForeignKey("zones.id", ondelete="SET NULL"))
+    starts_at = Column(DateTime)
+    ends_at = Column(DateTime)
+    creative_url = Column(String(500))
+    creative_storage_path = Column(String(500))
+    status = Column(String(20), default="draft", nullable=False)
+    review_reason = Column(Text)
+    reviewed_by = Column(Integer, ForeignKey("users.id"))
+    reviewed_at = Column(DateTime)
+    payment_status = Column(String(20), default="demo", nullable=False)  # demo|paid|failed|unpaid
+    payment_reference = Column(String(255))
+    created_by = Column(Integer, ForeignKey("users.id"))
+
+
+class AdEvent(Base, TimestampMixin):
+    """Real performance event recorded from the mobile app
+    (impression|click|menu_visit) — never fabricated numbers."""
+    __tablename__ = "ad_events"
+    id = Column(Integer, primary_key=True)
+    campaign_id = Column(Integer, ForeignKey("ad_campaigns.id", ondelete="CASCADE"), nullable=False, index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False)
+    event_type = Column(String(20), nullable=False)  # impression|click|menu_visit
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class CustomerFavouriteItem(Base, TimestampMixin):
+    __tablename__ = "customer_favourite_items"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    menu_item_id = Column(Integer, ForeignKey("menu_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    __table_args__ = (UniqueConstraint("user_id", "menu_item_id", name="uq_fav_items_user_item"),)
+
+
+# ---------- Phase 3 (Differentiation) — db/migrations/014_phase3.sql ----------
+
+class ZonePickupPoint(Base, TimestampMixin):
+    """Named pickup point inside a zone, e.g. "Gate 2 food court"."""
+    __tablename__ = "zone_pickup_points"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    zone_id = Column(String(36), ForeignKey("zones.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    latitude = Column(Float)
+    longitude = Column(Float)
+    instructions = Column(Text)
+    sort_order = Column(Integer, default=0, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+
+class GroupOrder(Base, TimestampMixin):
+    """Shared order: OPEN -> LOCKED (organiser checks out) -> normal order flow.
+    View is public via token; adding requires login; organiser pays once."""
+    __tablename__ = "group_orders"
+    id = Column(Integer, primary_key=True)
+    token = Column(String(64), unique=True, nullable=False, index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    organiser_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(255))
+    deadline_at = Column(DateTime, nullable=False)
+    status = Column(String(20), default="OPEN", nullable=False)  # OPEN|LOCKED|CANCELLED
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="SET NULL"))
+
+
+class GroupOrderItem(Base, TimestampMixin):
+    __tablename__ = "group_order_items"
+    id = Column(Integer, primary_key=True)
+    group_order_id = Column(Integer, ForeignKey("group_orders.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    menu_item_id = Column(Integer, ForeignKey("menu_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    item_name_snapshot = Column(String(255), nullable=False)
+    unit_price_paise = Column(Integer, nullable=False)  # price at add time; checkout re-prices
+    quantity = Column(Integer, default=1, nullable=False)
+    customisations = Column(Text)  # JSON string
+
+
+# ---------- Phase 4 (Scale) — db/migrations/015_phase4_scale.sql ----------
+
+class OutletItemOverride(Base, TimestampMixin):
+    __tablename__ = "outlet_item_overrides"
+    id = Column(Integer, primary_key=True)
+    outlet_id = Column(Integer, ForeignKey("restaurant_outlets.id", ondelete="CASCADE"), nullable=False, index=True)
+    menu_item_id = Column(Integer, ForeignKey("menu_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    price_paise = Column(Integer)  # NULL = use menu price
+    is_available = Column(Boolean, default=True, nullable=False)
+    __table_args__ = (UniqueConstraint("outlet_id", "menu_item_id", name="uq_outlet_item_override"),)
+
+
+class OutletHour(Base, TimestampMixin):
+    __tablename__ = "outlet_hours"
+    id = Column(Integer, primary_key=True)
+    outlet_id = Column(Integer, ForeignKey("restaurant_outlets.id", ondelete="CASCADE"), nullable=False, index=True)
+    day_of_week = Column(Integer, nullable=False)
+    open_time = Column(String(5), nullable=False)
+    close_time = Column(String(5), nullable=False)
+    is_closed = Column(Boolean, default=False)
+    __table_args__ = (UniqueConstraint("outlet_id", "day_of_week", name="uq_outlet_hours_outlet_day"),)
+
+
+class OutletStaff(Base, TimestampMixin):
+    __tablename__ = "outlet_staff"
+    id = Column(Integer, primary_key=True)
+    outlet_id = Column(Integer, ForeignKey("restaurant_outlets.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    role = Column(String(50), default="staff", nullable=False)
+    is_active = Column(Boolean, default=True)
+    __table_args__ = (UniqueConstraint("outlet_id", "user_id", name="uq_outlet_staff_outlet_user"),)
+
+
+class WebhookEndpoint(Base, TimestampMixin):
+    __tablename__ = "webhook_endpoints"
+    id = Column(Integer, primary_key=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    url = Column(String(1000), nullable=False)
+    secret = Column(String(255), nullable=False)
+    events = Column(Text, default="order.created,order.accepted,order.ready,order.cancelled,payment.verified")
+    is_active = Column(Boolean, default=True)
+
+
+class WebhookDelivery(Base, TimestampMixin):
+    __tablename__ = "webhook_deliveries"
+    id = Column(Integer, primary_key=True)
+    endpoint_id = Column(Integer, ForeignKey("webhook_endpoints.id", ondelete="CASCADE"), nullable=False, index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_type = Column(String(50), nullable=False)
+    event_id = Column(String(64), unique=True, nullable=False)
+    payload = Column(Text, nullable=False)
+    status = Column(String(20), default="pending", nullable=False)  # pending|sent|failed
+    attempts = Column(Integer, default=0, nullable=False)
+    next_retry_at = Column(DateTime)
+    last_status_code = Column(Integer)
+    last_error = Column(Text)
+
+
+class AggregatorCredential(Base, TimestampMixin):
+    __tablename__ = "aggregator_credentials"
+    id = Column(Integer, primary_key=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    aggregator = Column(String(50), nullable=False)
+    secret = Column(String(255), nullable=False)
+    is_active = Column(Boolean, default=True)
+    __table_args__ = (UniqueConstraint("restaurant_id", "aggregator", name="uq_aggregator_cred"),)
+
+
+class AggregatorOrder(Base, TimestampMixin):
+    __tablename__ = "aggregator_orders"
+    id = Column(Integer, primary_key=True)
+    external_order_id = Column(String(255), nullable=False)
+    aggregator = Column(String(50), nullable=False)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="SET NULL"))
+    payload = Column(Text, nullable=False)
+    status = Column(String(20), default="accepted", nullable=False)
+    __table_args__ = (UniqueConstraint("aggregator", "external_order_id", name="uq_aggregator_order"),)
+
+
+class LoyaltyAccount(Base, TimestampMixin):
+    __tablename__ = "loyalty_accounts"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
+    points_balance = Column(Integer, default=0, nullable=False)
+    lifetime_earned = Column(Integer, default=0, nullable=False)
+    tier = Column(String(20), default="Regular", nullable=False)
+
+
+class LoyaltyTransaction(Base, TimestampMixin):
+    __tablename__ = "loyalty_transactions"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="SET NULL"))
+    kind = Column(String(20), nullable=False)  # earn|redeem|refund|adjust
+    points = Column(Integer, nullable=False)
+    balance_after = Column(Integer, nullable=False)
+    reason = Column(Text)
+
+
+class MarketingCampaign(Base, TimestampMixin):
+    __tablename__ = "marketing_campaigns"
+    id = Column(Integer, primary_key=True)
+    name = Column(String(255), nullable=False)
+    rule_type = Column(String(30), nullable=False)  # lapsed|first_order|birthday|welcome
+    audience_json = Column(Text, default="{}", nullable=False)
+    status = Column(String(20), default="active", nullable=False)  # active|paused
+    created_by = Column(Integer, ForeignKey("users.id"))
+
+
+class MarketingSend(Base, TimestampMixin):
+    __tablename__ = "marketing_sends"
+    id = Column(Integer, primary_key=True)
+    campaign_id = Column(Integer, ForeignKey("marketing_campaigns.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    coupon_id = Column(Integer, ForeignKey("coupons.id", ondelete="SET NULL"))
+    period_key = Column(String(20), nullable=False)
+    status = Column(String(20), default="queued", nullable=False)  # queued|sent_logged
+    sent_at = Column(DateTime)
+    __table_args__ = (UniqueConstraint("campaign_id", "user_id", "period_key", name="uq_marketing_send"),)
+
+
+class ScheduledReportExport(Base, TimestampMixin):
+    __tablename__ = "scheduled_report_exports"
+    id = Column(Integer, primary_key=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), index=True)
+    report_type = Column(String(50), nullable=False)
+    frequency = Column(String(20), default="weekly", nullable=False)
+    email = Column(String(255))
+    granularity = Column(String(20), default="daily", nullable=False)
+    created_by = Column(Integer, ForeignKey("users.id"))
+    last_run_at = Column(DateTime)

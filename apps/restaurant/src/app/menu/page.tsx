@@ -6,6 +6,7 @@ import { restaurantId } from "@/lib/orders";
 import { inr } from "@/lib/format";
 import { Badge, Button, Card, Dialog, Empty, ErrorBox, Input, Label, Select, Spinner, Table, Textarea, Toggle } from "@/components/ui";
 import UploadField from "@/components/UploadField";
+import CustomisationBuilder from "@/components/CustomisationBuilder";
 
 type Form = { name: string; description: string; price: string; is_veg: boolean; prep_minutes: string; image_url: string; category_id: string };
 const EMPTY_FORM: Form = { name: "", description: "", price: "", is_veg: true, prep_minutes: "15", image_url: "", category_id: "" };
@@ -50,7 +51,6 @@ export default function MenuPage() {
   const [dialog, setDialog] = useState(false); const [editing, setEditing] = useState<MenuItem | null>(null);
   const [form, setForm] = useState<Form>(EMPTY_FORM);
   const [busy, setBusy] = useState(false);
-  const [groups, setGroups] = useState<Record<string, { name: string; required: boolean; options: string[] }[]>>({});
   const rid = restaurantId();
 
   const load = useCallback(async () => {
@@ -62,7 +62,6 @@ export default function MenuPage() {
       setItems(normalized.items);
       setCategories(normalized.categories);
       setError("");
-      try { setGroups(JSON.parse(localStorage.getItem("nahiq_custom_groups") || "{}")); } catch { /* ignore */ }
     } catch (e) { setError(errMsg(e)); } finally { setLoading(false); }
   }, [rid]);
   useEffect(() => { void load(); }, [load]);
@@ -85,10 +84,6 @@ export default function MenuPage() {
     if (!confirm(`Delete ${it.name}?`)) return;
     try { await apiFetch(`/menu-items/${it.id}`, { method: "DELETE" }); void load(); } catch (e) { setError(errMsg(e)); }
   }
-  function saveGroups(itemId: string, next: { name: string; required: boolean; options: string[] }[]) {
-    const g = { ...groups, [itemId]: next };
-    setGroups(g); localStorage.setItem("nahiq_custom_groups", JSON.stringify(g));
-  }
 
   if (loading) return <Spinner />;
   if (!rid) return <Empty title="No restaurant selected" hint="Pick a restaurant on the dashboard first (stored in localStorage)." />;
@@ -105,20 +100,14 @@ export default function MenuPage() {
         </div>
       </div>
       {error && <ErrorBox message={error} onRetry={() => void load()} />}
-      <p className="text-xs text-muted">Categories come from the restaurant&apos;s menu categories. Customisation groups are stored locally — see below.</p>
+      <p className="text-xs text-muted">Categories come from the restaurant&apos;s menu categories. Customisation groups are real server objects — manage them in the Customisation Builder below.</p>
       {cats.map(cat => (
         <Card key={cat} className="p-4">
           <h2 className="mb-2 font-extrabold">{cat}</h2>
           <Table head={["Item", "Price", "Veg", "Prep", "Available", "Actions"]}>
             {items.filter(i => catName(i) === cat).map(it => (
               <tr key={it.id} className="border-b border-line align-top">
-                <td className="px-3 py-2"><b>{it.name}</b><p className="text-xs text-muted">{it.description}</p>
-                  <div className="mt-1 text-xs"><b>Customisation groups (local only):</b> {(groups[it.id] ?? []).map(g => `${g.name} (${g.required ? "required" : "optional"}): ${g.options.join(", ")}`).join(" · ") || "none"}
-                    <button className="ml-2 font-bold text-royal underline cursor-pointer" onClick={() => {
-                      const name = prompt("Group name (e.g. Size)"); if (!name) return;
-                      const opts = (prompt("Options, comma separated (e.g. Small, Large)") ?? "").split(",").map(s => s.trim()).filter(Boolean);
-                      saveGroups(it.id, [...(groups[it.id] ?? []), { name, required: false, options: opts }]);
-                    }}>+ add group</button></div></td>
+                <td className="px-3 py-2"><b>{it.name}</b><p className="text-xs text-muted">{it.description}</p></td>
                 <td className="px-3 py-2">{inr(it.price_paise)}</td>
                 <td className="px-3 py-2">{it.is_veg ? <Badge status="READY">Veg</Badge> : <Badge status="REFUND_PENDING">Non-veg</Badge>}</td>
                 <td className="px-3 py-2">{it.prep_minutes ?? "—"} min</td>
@@ -132,6 +121,7 @@ export default function MenuPage() {
         </Card>
       ))}
       {!items.length && <Empty title="No menu items yet" hint="Add your first item — it is created via POST /restaurants/{id}/menu-items." />}
+      <CustomisationBuilder restaurantId={rid} items={items} />
       <Dialog open={dialog} onOpenChange={setDialog} title={editing ? "Edit item" : "Add menu item"} wide>
         <div className="space-y-3">
           <div><Label>Name</Label><Input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>

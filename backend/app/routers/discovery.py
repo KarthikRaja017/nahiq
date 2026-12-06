@@ -35,8 +35,21 @@ def _validate_lat_lng(lat: float, lng: float, label: str) -> None:
 
 def _enrich(db: Session, r: Restaurant, distance_km: float) -> dict:
     """Base restaurant payload plus server-computed location fields."""
+    from datetime import datetime as _dt
+    from app.models import PromotionAddon
+
     d = restaurant_out(r)
     open_now = geo_service.is_open_now(db, r)
+    now = _dt.now()
+    sponsored = (db.query(PromotionAddon)
+                 .filter_by(restaurant_id=r.id, is_active=True, sponsored_badge=True)
+                 .filter((PromotionAddon.ends_at.is_(None)) | (PromotionAddon.ends_at > now))
+                 .first() is not None)
+    if not sponsored:
+        # Phase 2: a live, admin-approved ad campaign also earns the
+        # "Sponsored" label (featured / zone sponsor / spotlight).
+        from app.services import advertising as _ads
+        sponsored = r.id in _ads.live_campaign_restaurant_ids(db)
     d.update({
         "distance_km": round(distance_km, 2),
         "eta_minutes": geo_service.eta_minutes(distance_km),
@@ -47,27 +60,49 @@ def _enrich(db: Session, r: Restaurant, distance_km: float) -> dict:
         "cover_url": r.image_url,
         "avg_pickup_minutes": r.avg_prep_time_minutes,
         "pickup_available_today": geo_service.pickup_available_today(db, r),
+        "sponsored": sponsored,
     })
+    from app.models import MenuItem as _MenuItem
+    cheapest = (db.query(_MenuItem.price_paise)
+                .filter_by(restaurant_id=r.id, is_available=True)
+                .order_by(_MenuItem.price_paise).first())
+    d["min_price_paise"] = cheapest[0] if cheapest else None
     return d
 
 
 @router.get("/restaurants/nearby")
 def nearby(lat: float = Query(...), lng: float = Query(...),
            radius_km: float = Query(4.0, ge=0.5, le=50.0),
+           zone_id: str | None = None,
+           break_minutes: int | None = Query(None, ge=5, le=180),
            db: Session = Depends(get_db)):
     """Restaurants within ``radius_km`` of (lat, lng), nearest first.
 
     Default radius is 4 km — the "near you" radius in the mobile app.
+    ``zone_id`` restricts results to restaurants mapped to that zone.
     """
     _validate_lat_lng(lat, lng, "location")
+    zone_restaurant_ids = None
+    if zone_id:
+        from app.models import RestaurantZone
+        zone_restaurant_ids = {rz.restaurant_id for rz in
+                               db.query(RestaurantZone).filter_by(zone_id=zone_id).all()}
     results = []
     for r in geo_service.discoverable_query(db).all():
+        if zone_restaurant_ids is not None and r.id not in zone_restaurant_ids:
+            continue
         dist = geo_service.haversine_km(lat, lng, r.latitude, r.longitude)
         if dist <= radius_km:
             results.append(_enrich(db, r, dist))
     results.sort(key=lambda d: d["distance_km"])
+    if break_minutes:
+        from app.services import break_time as _bt
+        for d in results:
+            r = db.get(Restaurant, d["id"])
+            d["break_fit"] = _bt.fit_for_restaurant(db, r, lat, lng, break_minutes) if r else None
     return {"location": {"latitude": lat, "longitude": lng},
             "radius_km": radius_km, "count": len(results),
+            "break_minutes": break_minutes,
             "restaurants": results}
 
 
@@ -120,6 +155,21 @@ def _route_stats(coords: list, r_lat: float, r_lng: float):
             best_from, best_along = from_route, travelled + along_seg
         travelled += seg_len
     return best_from, best_along
+
+
+@router.get("/restaurants/break-time-fit")
+def break_time_fit(lat: float = Query(...), lng: float = Query(...),
+                   break_minutes: int = Query(30, ge=5, le=180),
+                   radius_km: float = Query(4.0, ge=0.5, le=50.0),
+                   zone_id: str | None = None,
+                   db: Session = Depends(get_db)):
+    """Phase 3 Break-Time Ordering: restaurants whose realistic total time
+    (ready estimate + travel + 5-min pickup buffer) fits inside the
+    customer's break, sorted by slack. Restaurants that don't fit are
+    listed separately with their times — never recommended as fitting."""
+    _validate_lat_lng(lat, lng, "location")
+    from app.services import break_time as _bt
+    return _bt.break_time_recommendations(db, lat, lng, break_minutes, radius_km, zone_id)
 
 
 @router.get("/restaurants/along-route")

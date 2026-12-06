@@ -46,6 +46,28 @@ export default function RoutePlannerScreen() {
   });
 
   const restaurants = query.data?.restaurants ?? [];
+  // Phase 3 — route planner is pickup-point aware: zone pickup points on
+  // the route's restaurants' zones are shown as map markers + a list.
+  const zonesQuery = useQuery({
+    queryKey: ["zones", "route-planner"],
+    queryFn: () => api.listZones(),
+    staleTime: 60_000,
+  });
+  const pickupPointsQuery = useQuery({
+    queryKey: ["zone-pickup-points", "route-planner", (zonesQuery.data ?? []).map((z) => z.id).join(",")],
+    queryFn: async () => {
+      const lists = await Promise.all(
+        (zonesQuery.data ?? []).map(async (z) => {
+          const pts = await api.listZonePickupPoints(z.id).catch(() => []);
+          return pts.map((pt) => ({ ...pt, zoneName: z.name }));
+        }),
+      );
+      return lists.flat();
+    },
+    enabled: (zonesQuery.data ?? []).length > 0,
+    staleTime: 60_000,
+  });
+  const pickupPoints = pickupPointsQuery.data ?? [];
   const markers: MapMarker[] = useMemo(() => {
     const list: MapMarker[] = [
       { id: "origin", latitude: origin.coords.latitude, longitude: origin.coords.longitude, title: origin.label, subtitle: "Start", kind: "user" },
@@ -59,10 +81,25 @@ export default function RoutePlannerScreen() {
         });
       }
     }
+    for (const pt of pickupPoints) {
+      if (pt.latitude != null && pt.longitude != null) {
+        list.push({ id: `pp-${pt.id}`, latitude: pt.latitude, longitude: pt.longitude, title: pt.name, subtitle: `Pickup point · ${pt.zoneName}`, kind: "user" });
+      }
+    }
     return list;
-  }, [origin, dest, restaurants]);
+  }, [origin, dest, restaurants, pickupPoints]);
 
   const route = query.data?.route_geometry ?? null;
+  const pickupPointsSection = pickupPoints.length > 0 ? (
+    <View style={{ marginTop: 16 }}>
+      <SectionHeader title="Zone pickup points" />
+      {pickupPoints.slice(0, 6).map((pt) => (
+        <Text key={pt.id} style={{ fontSize: 13, color: C.textSecondary, marginTop: 6 }}>
+          {pt.name} · {pt.zoneName}{pt.instructions ? ` — ${pt.instructions}` : ""}
+        </Text>
+      ))}
+    </View>
+  ) : null;
   const centre = {
     latitude: (origin.coords.latitude + dest.coords.latitude) / 2,
     longitude: (origin.coords.longitude + dest.coords.longitude) / 2,
@@ -114,6 +151,8 @@ export default function RoutePlannerScreen() {
             }}
           />
         </View>
+
+        {pickupPointsSection}
 
         <View style={{ flexDirection: "row", gap: 8, marginTop: 14 }}>
           {CORRIDORS.map((c) => (

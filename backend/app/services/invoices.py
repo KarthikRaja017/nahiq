@@ -192,6 +192,15 @@ def invoice_line_items(db: Session, invoice: Invoice) -> list[dict]:
 
 
 def invoice_out(db: Session, invoice: Invoice) -> dict:
+    discount = {"discount_paise": 0, "discount_funding_source": None,
+                "coupon_code": None}
+    if invoice.invoice_type == "order" and invoice.order_id:
+        order = db.get(Order, invoice.order_id)
+        if order:
+            discount = {"discount_paise": order.discount_paise or 0,
+                        "discount_funding_source": getattr(
+                            order, "discount_funding_source", "restaurant_funded"),
+                        "coupon_code": order.coupon_code}
     return {
         "id": invoice.id, "invoice_number": invoice.invoice_number,
         "invoice_type": invoice.invoice_type, "order_id": invoice.order_id,
@@ -207,6 +216,9 @@ def invoice_out(db: Session, invoice: Invoice) -> dict:
         "issued_at": invoice.issued_at.isoformat() if invoice.issued_at else None,
         "financial_year": invoice.financial_year,
         "line_items": invoice_line_items(db, invoice),
+        # Phase 2 — discount split: who funded it (restaurant vs NahiQ),
+        # so the invoice never mixes the two sources.
+        **discount,
     }
 
 
@@ -227,6 +239,15 @@ def invoice_html(db: Session, invoice: Invoice) -> str:
                 "confirmed with a CA.") if invoice.invoice_type == "subscription" else \
         ("GST 5% on food (CGST 2.5% + SGST 2.5% for same-state sales; IGST 5% "
          "for inter-state sales where the buyer's state is known).")
+    # Phase 2 — discount line, with who funded it (never mixed).
+    discount_row = ""
+    if invoice.invoice_type == "order" and invoice.order_id:
+        _order = db.get(Order, invoice.order_id)
+        if _order and (_order.discount_paise or 0):
+            _funded = "NahiQ-funded" if getattr(_order, "discount_funding_source", "") == "nahiq_funded" else "Restaurant-funded"
+            discount_row = (f"<tr><td>Discount ({_funded}"
+                            f"{f' — coupon {_order.coupon_code}' if _order.coupon_code else ''})</td>"
+                            f"<td style='text-align:right'>−{_inr(_order.discount_paise)}</td></tr>")
     e = html_lib.escape
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <title>Invoice {e(invoice.invoice_number)}</title>
@@ -247,6 +268,7 @@ th,td{{border-bottom:1px solid #ddd;padding:8px 4px;text-align:left}}
 <tbody>{rows}</tbody></table>
 <table class="totals">
 <tr><td>Subtotal</td><td style="text-align:right">{_inr(invoice.subtotal_paise)}</td></tr>
+{discount_row}
 <tr><td>CGST</td><td style="text-align:right">{_inr(invoice.cgst_paise)}</td></tr>
 <tr><td>SGST</td><td style="text-align:right">{_inr(invoice.sgst_paise)}</td></tr>
 <tr><td>IGST</td><td style="text-align:right">{_inr(invoice.igst_paise)}</td></tr>

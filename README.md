@@ -143,7 +143,7 @@ Make a secret (PowerShell — copy the output into `JWT_SECRET`):
 **Option A — Supabase SQL Editor (easiest, no psql needed):**
 1. Open your Supabase project → **SQL Editor** → **New query**.
 2. Copy-paste and run, one file at a time, in this exact order:
-   `db/migrations/001_init.sql` → `002_pickup.sql` → `003_roles.sql` → `004_compliance_and_billing.sql` → `005_geo.sql` → `006_pricing_billing.sql` → `007_terms.sql` → `008_phase4.sql` → `009_otp.sql` → `db/seed.sql`
+   `db/migrations/001_init.sql` → `002_pickup.sql` → `003_roles.sql` → `004_compliance_and_billing.sql` → `005_geo.sql` → `006_pricing_billing.sql` → `007_terms.sql` → `008_phase4.sql` → `009_otp.sql` → `010_customisation.sql` → `011_zones_capacity.sql` → `012_offers_images.sql` → `db/seed.sql`
    (the seed file is optional demo data — skip it on a real deployment).
    `005_geo.sql` adds the location indexes and backfills real Chennai
    coordinates for the demo restaurants (run it before the seed on a fresh
@@ -163,6 +163,10 @@ psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\005_geo.sql
 psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\006_pricing_billing.sql
 psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\007_terms.sql
 psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\008_phase4.sql
+psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\009_otp.sql
+psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\010_customisation.sql
+psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\011_zones_capacity.sql
+psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\012_offers_images.sql
 psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\seed.sql
 # [macOS/Linux: same commands with db/migrations/001_init.sql (forward slashes)]
 ```
@@ -301,9 +305,15 @@ cd backend
 .\.venv\Scripts\Activate.ps1
 python -m pytest -q
 # [macOS/Linux: source .venv/bin/activate; python -m pytest -q]
-# Expected: 57 passed — order workflow, rejection, idempotency, overbooking,
+# Expected: 121 passed — order workflow, rejection, idempotency, overbooking,
 # permissions, the 8 role/scope tests, the 8 location-discovery tests,
-# Phase 2 billing, compliance, and the 4 terms-acceptance tests.
+# Phase 2 billing, compliance, and the 4 terms-acceptance tests, plus the
+# 16 Phase 1 tests (customisation validation + pricing, conditionals
+# incl. option-only conditions, ready-time engine, capacity overbooking,
+# QR/OTP single-use, duplicate prevention, zones, images) and the 21
+# Phase 2 (Growth) tests (coupon/offer rules, funding separation, redemption
+# release, ad approval flow, reorder re-check, server GST preview, READY
+# notification, live-campaign events).
 
 # Web app builds:
 cd ..\apps\web;        npm run build
@@ -337,12 +347,54 @@ cd ..\mobile;          npx tsc --noEmit
 | OTP | **Demo only** — no SMS provider |
 | Notifications | Stored/listed; **no FCM/APNs** |
 | Supabase Postgres | **Connected via `DATABASE_URL`** (transaction pooler, 6543); SQLite is local-dev default only |
+| Customisation engine (groups/options/conditions/templates, server-side pricing) | Real |
+| Smart ready-time engine + scheduled pickup capacity | Real |
+| Quick Pickup Pass (single-use QR + OTP, hashes only) | Real |
+| Zones, kitchen capacity, prep-time rules | Real |
+| Image metadata + signed uploads (gallery/product/banner/offer/zone) | Real (metadata; storage via signed URLs) |
 | Restaurant availability/staff/promotions pages | UI built; some save **locally only** (labelled in-app) |
+| Offers & coupons (3-tab page), advertising campaigns, growth analytics | Real (server-validated, funding split, CSV export) |
+| Ad approval flow + Sponsored labels + real ad events | Real (admin approval required; demo payment labelled) |
+| Reorder with server re-check + diff, favourite dishes, order preview | Real |
+| My Profile / Payment History / Account Settings / support tickets | Real (backed by profile, orders and ticket endpoints) |
+| Multi-outlet management (price overrides, hours, capacity, staff, outlet analytics) | Real (server-priced at order time; plan limits enforced) |
+| Advanced reports (sales/items/peak-hours/zones/cohorts/discount funding; platform GMV/MRR/ad revenue) | Real (live DB queries; CSV export on every report) |
+| Outbound webhooks (HMAC-signed, outbox + 5-attempt retry) + aggregator intake (signed, deduped, menu-priced) | Real (generic route — **not** a live Zomato/Swiggy integration) |
+| Loyalty points + tiers (earn on PAID only, redeem with server caps, refund on cancel) | Real (rates in platform settings, never hardcoded) |
+| Automated marketing campaigns (lapsed/first-order/birthday/welcome, 7-day frequency cap) | Real (coupon + in-app notification queued; **no email/SMS sent** without a provider) |
+| KDS audible alert + print ticket | Real (Web Audio beep; print stylesheet) |
+| Scheduled report exports | CSV download real; **email export only when an email provider is configured** (marked `not_configured` until then) |
+| Notifications list + ready-to-collect counter/instructions | Real (READY creates an `order_ready` notification) |
 
-## Verified (2026-12-05)
+## Verified (2026-12-06)
 
-- Backend `pytest`: **14 passed** (order workflow, rejection, idempotency,
-  overbooking, permissions, role/scope).
+- Phase 4 (Scale, 2026-12-06): multi-outlet management, advanced reports,
+  webhooks + aggregator intake, loyalty points/tiers, automated marketing
+  campaigns — see `docs/milestones.md` and `docs/integrations.md`. Backend
+  `pytest`: **151 passed** (136 existing + 15 new Phase 4).
+- Live 21-step Phase 4 smoke test passed (script: `/tmp/nahiq-phase4-smoke.py`,
+  not committed): second outlet at a different price → order at the outlet
+  price → webhook registered → order → webhook delivered with a valid HMAC
+  signature → points earned → 10 points redeemed at checkout → marketing
+  job queued a coupon for the lapsed customer only → reports matched the
+  real orders (GMV ₹493.50).
+- Phase 3 (Differentiation, 2026-12-06): break-time ordering, advanced kitchen capacity buckets,
+  group ordering, advanced zones, personalised promotions, campaign analytics — see
+  `docs/milestones.md`. Backend `pytest`: **136 passed** (121 + 15 new Phase 3).
+- Phase 2 verification (2026-12-06) fixed 7 bugs (READY-transition `order_number` AttributeError,
+  ad-package seeding never committing, ad-event singular/plural count mapping, two Phase 2
+  test bugs, one unverified-restaurant test setup, and three frontend type errors).
+- `npm run build` passes for website, restaurant and admin; mobile `npx tsc --noEmit` clean.
+- Live 20-step Phase 2 smoke test passed (offer + coupon → order → cancel → redemption
+  released → ad campaign → admin approve → Sponsored → reorder price-change diff).
+- Live end-to-end smoke test against the running API (temp SQLite DB):
+  browse → customise a product with a conditional question (Size=Large →
+  "Choose a drink") → Quick Pickup checkout → simulated payment → status
+  tracking (Accepted → Preparing → Ready) → QR pickup pass issued →
+  verified (COLLECTED) → second verification rejected (400). Server-side
+  pricing verified: ₹199 base + ₹50 Large + ₹30 Coke = ₹279 + 5% GST =
+  ₹292.95; duplicate order blocked by Idempotency-Key. All 38 smoke steps
+  passed (script: `/tmp/nahiq-smoke.py`, not committed).
 - Live scope check against the running API: KAM gets `403` on an unmapped
   restaurant and `200` on a mapped one; City Manager gets `403` verifying a
   Coimbatore restaurant and `200` in Chennai; customer and shop owner get
