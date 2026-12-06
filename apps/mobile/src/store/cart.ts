@@ -29,6 +29,9 @@ export type AddResult = "added" | "conflict";
 interface CartState {
   restaurantId: string | null;
   restaurantName: string | null;
+  /** Phase 4 (Scale) — the outlet this cart belongs to (null = main restaurant). */
+  outletId: number | null;
+  setOutletId: (outletId: number | null) => void;
   items: CartItem[];
   addItem: (restaurantId: string, restaurantName: string, item: Omit<CartItem, "key" | "quantity">, quantity?: number) => AddResult;
   setQuantity: (key: string, quantity: number) => void;
@@ -47,6 +50,8 @@ export const useCart = create<CartState>()(
     (set, get) => ({
       restaurantId: null,
       restaurantName: null,
+      outletId: null,
+      setOutletId: (outletId) => set({ outletId }),
       items: [],
 
       addItem: (restaurantId, restaurantName, item, quantity = 1) => {
@@ -65,7 +70,7 @@ export const useCart = create<CartState>()(
 
       replaceWith: (restaurantId, restaurantName, item, quantity = 1) => {
         const key = `${item.menuItemId}|${item.customisationLabel}`;
-        set({ restaurantId, restaurantName, items: [{ ...item, key, quantity }] });
+        set({ restaurantId, restaurantName, outletId: null, items: [{ ...item, key, quantity }] });
       },
 
       setQuantity: (key, quantity) =>
@@ -98,7 +103,7 @@ export const useCart = create<CartState>()(
 
       removeItem: (key) => set((s) => ({ items: s.items.filter((i) => i.key !== key) })),
 
-      clearCart: () => set({ restaurantId: null, restaurantName: null, items: [] }),
+      clearCart: () => set({ restaurantId: null, restaurantName: null, outletId: null, items: [] }),
 
       itemCount: () => get().items.reduce((n, i) => n + i.quantity, 0),
 
@@ -111,6 +116,7 @@ export const useCart = create<CartState>()(
       partialize: (s) => ({
         restaurantId: s.restaurantId,
         restaurantName: s.restaurantName,
+        outletId: s.outletId,
         items: s.items,
       }),
     },

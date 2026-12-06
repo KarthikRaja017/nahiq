@@ -1,8 +1,10 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Alert, Image, Pressable, ScrollView, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Bell, ChevronRight, Clock, CreditCard, Heart, HelpCircle, LogOut, MapPin, RotateCcw, Settings, Shield, Star, Trash2, User } from "lucide-react-native";
 import { useAuth } from "../../src/store/auth";
+import { api, errorMessage } from "../../src/lib/api";
+import type { LoyaltyAccount } from "@nahiq/api-client";
 import { C, PrimaryButton, styles } from "../../src/components/ui";
 
 function Row(props: { label: string; icon: React.ReactNode; onPress: () => void; danger?: boolean }) {
@@ -23,6 +25,14 @@ export default function Profile() {
   const user = useAuth((s) => s.user);
   const signOut = useAuth((s) => s.signOut);
   const location = useAuth((s) => s.location);
+  const [loyalty, setLoyalty] = useState<LoyaltyAccount | null>(null);
+
+  useEffect(() => {
+    if (!user) { setLoyalty(null); return; }
+    let live = true;
+    void api.getMyLoyalty().then((l) => { if (live) setLoyalty(l); }).catch(() => { /* loyalty is optional */ });
+    return () => { live = false; };
+  }, [user]);
 
   const handleSignOut = () => {
     Alert.alert("Log out?", "You can log back in any time.", [
@@ -62,6 +72,20 @@ export default function Profile() {
           Location: {location.area ?? location.city}
         </Text>
       </View>
+
+      {user && loyalty ? (
+        <View style={{ backgroundColor: C.lavender, borderRadius: 16, padding: 16, marginTop: 16 }}>
+          <Text style={{ fontSize: 16, fontWeight: "800", color: C.text }}>Loyalty — {loyalty.tier}</Text>
+          <Text style={{ fontSize: 14, color: C.textSecondary, marginTop: 4 }}>
+            {loyalty.points_balance} points · {loyalty.lifetime_earned} earned all time
+          </Text>
+          <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 4 }}>
+            1 point per ₹{loyalty.earn_paise_per_point / 100} spent · 1 point = ₹{loyalty.point_value_paise / 100} at checkout.
+            {loyalty.tier === "Gold" ? " Gold perk: a birthday-month coupon is sent automatically." : ""}
+            {loyalty.tier === "Platinum" ? " Platinum perk: a birthday-month coupon is sent automatically." : ""}
+          </Text>
+        </View>
+      ) : null}
 
       <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Your stuff</Text>
       <Row label="My Orders" icon={<Clock size={20} color={C.primaryPurple} />} onPress={() => router.push("/(tabs)/orders")} />

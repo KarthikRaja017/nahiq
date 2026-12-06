@@ -44,6 +44,18 @@ export default function OrderDetail() {
     queryFn: () => api.orderHistory(String(id)),
     enabled: Boolean(id),
   });
+  // Phase 4 (Scale) — the outlet this order belongs to, with its pickup
+  // counter / instructions shown in tracking.
+  const _orderForOutlet = query.data;
+  const restaurantQuery = useQuery({
+    queryKey: ["restaurant", _orderForOutlet?.restaurant_id],
+    queryFn: () => api.getRestaurant(String(_orderForOutlet!.restaurant_id)),
+    enabled: Boolean(_orderForOutlet?.restaurant_id),
+    staleTime: 60_000,
+  });
+  const orderOutlet = _orderForOutlet?.outlet_id
+    ? restaurantQuery.data?.outlets?.find((o) => o.id === Number(_orderForOutlet.outlet_id)) ?? null
+    : null;
 
   const order = query.data;
 
@@ -210,6 +222,16 @@ export default function OrderDetail() {
           <Text style={{ fontWeight: "700", fontSize: 13, color: paymentMeta.color }}>Payment: {paymentMeta.label}</Text>
         </View>
       </View>
+
+      {orderOutlet ? (
+        <View style={{ backgroundColor: C.lavender, borderRadius: 12, padding: 12, marginTop: 16 }}>
+          <Text style={{ fontSize: 13, fontWeight: "800", color: C.text }}>Pickup — {orderOutlet.name}</Text>
+          <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 4, lineHeight: 18 }}>
+            {orderOutlet.pickup_instructions ?? "Show your pickup OTP or QR code at the counter."}
+            {orderOutlet.pickup_counter ? ` (Counter: ${orderOutlet.pickup_counter})` : ""}
+          </Text>
+        </View>
+      ) : null}
 
       <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Status</Text>
       <View style={[styles.card, { marginTop: 10 }]}>

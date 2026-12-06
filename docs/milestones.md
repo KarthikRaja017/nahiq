@@ -539,6 +539,84 @@ Quick Pickup with 422 + next scheduled time → campaign analytics showed the re
 1 click / 1 menu visit, CTR 50%, spend ₹999). No servers left running; secret grep clean
 (only pre-existing demo/test passwords). Commit: Phase 3 work (local only, not pushed).
 
+## Phase 4 (Scale) — Multi-Outlet, Advanced Reports, Integrations, Loyalty, Automated Marketing ✅ DONE (2026-12-06)
+
+Migration **015_phase4_scale.sql** (after 014): `menu_items.cost_price_paise`
+(optional — margin in reports only when set); `restaurant_outlets` gains
+`pickup_counter`, `pickup_instructions`, `slot_capacity`,
+`max_concurrent_orders`, `max_orders_per_15min`; new tables
+`outlet_item_overrides` (price/availability per outlet),
+`outlet_hours`, `outlet_staff`, `webhook_endpoints` +
+`webhook_deliveries` (outbox), `aggregator_credentials` +
+`aggregator_orders`, `loyalty_accounts` + `loyalty_transactions`,
+`marketing_campaigns` + `marketing_sends`, `scheduled_report_exports`;
+`orders` gains `points_earned`, `points_redeemed`,
+`points_discount_paise`, `source` (nahiq|aggregator); loyalty rates seeded
+in `platform_settings` (`loyalty_earn_paise_per_point`=1000,
+`loyalty_point_value_paise`=100, `loyalty_max_redeem_percent`=20).
+
+- **A. Multi-outlet** — plan limits kept and verified (Starter 1 / Growth 3 /
+  Pro 10, `billing.require_entitlement`). Per-outlet price/availability
+  overrides are applied server-side at order time (the outlet price is
+  what the customer pays); per-outlet hours, capacity and pickup counters;
+  per-outlet staff assignment (must already be restaurant staff); outlet
+  switching in the restaurant dashboard (Orders/KDS/Reports scope to the
+  selected outlet); outlet-level analytics; customer app shows the outlet
+  with its own hours/capacity and pickup instructions, and orders are tied
+  to the outlet. Per-outlet capacity is enforced independently (15-min
+  order count + per-outlet slot count — other outlets never count).
+- **B. Advanced reports** — restaurant: sales (daily/weekly/monthly),
+  item performance (revenue + quantity + margin only when a cost price is
+  set), peak hours, zone performance, customer cohorts/repeat rate,
+  discount funding split (restaurant vs NahiQ, from the redemption ledger),
+  scheduled exports (CSV download now; email export only when an email
+  provider is configured — the record says `email_status: not_configured`
+  while `RESEND_API_KEY` is absent). Admin: platform GMV, orders, revenue
+  by city/zone, restaurant ranking, subscription MRR, ad revenue (paid
+  campaigns only — demo campaigns counted separately, never mixed), refund
+  rate, acceptance rate. All figures from real DB queries; date-range
+  filters everywhere; `?format=csv` on every report.
+- **C. Integrations** — outbound webhooks with HMAC-SHA256 signatures
+  (`X-NahiQ-Signature`, `X-NahiQ-Event`) and a real outbox + retry job
+  (5 attempts; backoff 1m/5m/15m/60m/240m; then `failed`), never
+  fire-and-forget — see `docs/integrations.md`. Aggregator intake: signed
+  inbound `order.created`, deduped by `(aggregator, external_order_id)`,
+  priced from NahiQ's menu, lands as `PENDING_ACCEPTANCE`. This is a
+  **generic** route — NOT a live Zomato/Swiggy integration. KDS: audible
+  new-order alert toggle (Web Audio beep, no external dependency) and a
+  print-friendly order ticket. Note: webhook delivery bypasses any egress
+  proxy (`trust_env=False`) so localhost/test targets are reachable.
+- **D. Loyalty** — 1 point per ₹10 paid (rate in `platform_settings`,
+  never hardcoded), 1 point = ₹1, at most 20% of the subtotal per order
+  (both configurable by Super Admin). Points are earned only on PAID
+  orders (idempotent), deducted only on successful payment, and refunded
+  on cancellation/rejection/refund (earned points reversed too).
+  Tiers from trailing-90-day paid spend: Regular < ₹5,000, Gold
+  ₹5,000–19,999, Platinum ≥ ₹20,000. Gold/Platinum birthday-month coupon
+  is delivered by a `birthday` marketing campaign with `min_tier: Gold`.
+  Balance + tier + history visible in the mobile Account screen; points
+  redeemable at checkout with server-side validation.
+- **E. Automated marketing** — admin creates campaigns (`lapsed`,
+  `first_order`, `birthday`, `welcome`) with audience rules, coupon
+  template and pause/resume; the job (`POST /integrations/jobs/run-marketing`
+  or `python -m app.jobs.marketing_campaigns`) evaluates real customer
+  data, creates a per-customer coupon + in-app notification, and records
+  a send with status `queued`. Frequency cap enforced: max 1 message per
+  customer per campaign per 7 days, plus a UNIQUE
+  `(campaign, user, period_key)` constraint — a re-run sends nothing new.
+  Email/SMS stay behind the provider interface: in demo mode nothing is
+  claimed as sent.
+- **Verification (2026-12-06):** backend `pytest`: **151 passed**
+  (136 existing + 15 new Phase 4). `npm run build` passes for website,
+  restaurant and admin; mobile `npx tsc --noEmit` clean. Live 21-step
+  smoke test passed (script: `/tmp/nahiq-phase4-smoke.py`, not committed):
+  second outlet at a different price → order at the outlet price →
+  webhook registered → order → webhook delivered with a valid HMAC
+  signature → points earned (12) → 10 points redeemed at checkout →
+  marketing job queued a coupon for the lapsed customer only → second run
+  queued nothing → sales + platform reports matched the real orders
+  (GMV ₹493.50). No servers left running; secret grep clean.
+
 ## Milestones 5–9 — STILL TO DO
 - **M5 — Cart, pickup & order creation hardening:** server-side variant/add-on
   pricing, coupon endpoint + validation, cart API in the mobile app (currently

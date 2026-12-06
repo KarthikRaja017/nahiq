@@ -6,7 +6,7 @@ import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery } from "@tanstack/react-query";
-import type { OrderPreview, ReadyTime, ScheduledWindow } from "@nahiq/api-client";
+import type { LoyaltyAccount, OrderPreview, ReadyTime, ScheduledWindow } from "@nahiq/api-client";
 import { api, errorMessage } from "../src/lib/api";
 import { useAuth } from "../src/store/auth";
 import { useCart } from "../src/store/cart";
@@ -59,6 +59,7 @@ export default function Checkout() {
   const items = useCart((s) => s.items);
   const restaurantId = useCart((s) => s.restaurantId);
   const restaurantName = useCart((s) => s.restaurantName);
+  const outletId = useCart((s) => s.outletId);
   const subtotal = useCart((s) => s.subtotalPaise());
   const clearCart = useCart((s) => s.clearCart);
 
@@ -72,6 +73,20 @@ export default function Checkout() {
   // One Idempotency-Key per checkout attempt; reused on retry so a double-tap
   // or a retry after a network blip cannot create a duplicate order.
   const idempotencyKey = useRef(generateIdempotencyKey());
+
+  // Phase 4 (Scale) — loyalty: balance + tier, and points to redeem.
+  // The server validates the redemption (balance + per-order cap) and
+  // deducts the points only when the order reaches PAID.
+  const loyaltyQuery = useQuery({
+    queryKey: ["loyalty-me"],
+    queryFn: () => api.getMyLoyalty(),
+    enabled: Boolean(user),
+    staleTime: 30_000,
+  });
+  const loyalty: LoyaltyAccount | undefined = loyaltyQuery.data;
+  const [pointsInput, setPointsInput] = useState("");
+  const pointsToRedeem = Math.max(0, Math.floor(Number(pointsInput) || 0));
+
 
   const coupon = params.coupon?.trim().toUpperCase() || null;
   const offerId = params.offer ? Number(params.offer) : null;
@@ -97,6 +112,8 @@ export default function Checkout() {
     let live = true;
     void api.previewOrder({
       restaurant_id: Number(restaurantId),
+      ...(outletId ? { outlet_id: outletId } : {}),
+      ...(pointsToRedeem > 0 ? { points_redeemed: pointsToRedeem } : {}),
       items: items.map((i) => ({
         menu_item_id: Number(i.menuItemId),
         quantity: i.quantity,
@@ -109,7 +126,7 @@ export default function Checkout() {
       .catch((err) => { if (live) { setPreview(null); setPreviewError(errorMessage(err)); } });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coupon, offerId, restaurantId, itemsKey]);
+  }, [coupon, offerId, restaurantId, itemsKey, pointsToRedeem, outletId]);
 
   // Smart Ready-Time: live estimate + workload for the cart's items.
   const readyQuery = useQuery({
@@ -137,6 +154,8 @@ export default function Checkout() {
     enabled: Boolean(restaurantId),
   });
   const restaurant = restaurantQuery.data;
+  // Outlet pickup instructions for this order (shown at checkout).
+  const checkoutOutlet = restaurant?.outlets?.find((o) => o.id === outletId) ?? null;
 
   const capacityQuery = useQuery({
     queryKey: ["kitchen-capacity", restaurantId],
@@ -191,6 +210,8 @@ export default function Checkout() {
       const order = await api.createOrder(
         {
           restaurant_id: Number(restaurantId),
+          ...(outletId ? { outlet_id: outletId } : {}),
+          ...(pointsToRedeem > 0 ? { points_redeemed: pointsToRedeem } : {}),
           pickup_mode: mode,
           ...(mode === "scheduled"
             ? { pickup_slot_id: Number(window!.slot_id), scheduled_pickup_at: scheduledAt }
@@ -497,6 +518,12 @@ export default function Checkout() {
             <Text style={{ color: C.success }}>−{inr(serverDiscount)}</Text>
           </View>
         ) : null}
+        {(preview?.points_discount_paise ?? 0) > 0 ? (
+          <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 }}>
+            <Text style={{ color: C.success }}>Loyalty points ({preview?.points_redeemed ?? pointsToRedeem} pts)</Text>
+            <Text style={{ color: C.success }}>−{inr(preview?.points_discount_paise ?? 0)}</Text>
+          </View>
+        ) : null}
         {previewError ? (
           <Text style={{ fontSize: 12, color: C.danger, marginTop: 4 }}>
             Server totals unavailable ({previewError}) — showing an estimate; the server confirms the final total when you place the order.
@@ -511,6 +538,46 @@ export default function Checkout() {
           <Text style={{ fontWeight: "800", color: C.text, fontSize: 16 }}>{inr(total)}</Text>
         </View>
       </View>
+
+      {checkoutOutlet ? (
+        <View style={{ backgroundColor: C.lavender, borderRadius: 12, padding: 12, marginTop: 16 }}>
+          <Text style={{ fontSize: 13, fontWeight: "700", color: C.text }}>Pickup — {checkoutOutlet.name}</Text>
+          <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 4, lineHeight: 18 }}>
+            {checkoutOutlet.pickup_instructions ?? "Show your pickup OTP or QR code at the counter."}
+            {checkoutOutlet.pickup_counter ? ` (Counter: ${checkoutOutlet.pickup_counter})` : ""}
+          </Text>
+        </View>
+      ) : null}
+
+      {user && loyalty ? (
+        <View style={{ marginTop: 24 }}>
+          <Text style={styles.sectionTitle}>Loyalty points</Text>
+          <View style={[styles.card, { marginTop: 10 }]}>
+            <Text style={{ fontSize: 14, color: C.text }}>
+              Balance: <Text style={{ fontWeight: "800" }}>{loyalty.points_balance} points</Text> · Tier: <Text style={{ fontWeight: "800" }}>{loyalty.tier}</Text>
+            </Text>
+            <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 4 }}>
+              1 point per ₹{loyalty.earn_paise_per_point / 100} spent · 1 point = ₹{loyalty.point_value_paise / 100} · at most {loyalty.max_redeem_percent}% of the subtotal per order. Points are deducted only after payment succeeds.
+            </Text>
+            <View style={{ flexDirection: "row", gap: 8, marginTop: 10, alignItems: "center" }}>
+              <TextInput
+                style={[styles.input, { flex: 1 }]}
+                value={pointsInput}
+                onChangeText={(t) => setPointsInput(t.replace(/[^0-9]/g, ""))}
+                placeholder={`Points to use (max ${loyalty.points_balance})`}
+                placeholderTextColor={C.textSecondary}
+                keyboardType="number-pad"
+              />
+              <Pressable onPress={() => setPointsInput(String(Math.min(loyalty.points_balance, Math.floor((subtotal * loyalty.max_redeem_percent / 100) / loyalty.point_value_paise))))} style={{ paddingVertical: 10, paddingHorizontal: 12 }}>
+                <Text style={{ color: C.primaryPurple, fontWeight: "800" }}>Use max</Text>
+              </Pressable>
+            </View>
+            {previewError && pointsToRedeem > 0 ? (
+              <Text style={{ fontSize: 12, color: C.danger, marginTop: 6 }}>{previewError}</Text>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
 
       <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Payment</Text>
       {PAYMENT_OPTIONS.map((opt) => (

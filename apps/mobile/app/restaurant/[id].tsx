@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
@@ -21,6 +21,9 @@ export default function RestaurantDetail() {
   const cartCount = useCart((s) => s.itemCount());
   const cartSubtotal = useCart((s) => s.subtotalPaise());
   const cartRestaurantId = useCart((s) => s.restaurantId);
+  const cartOutletId = useCart((s) => s.outletId);
+  const setCartOutletId = useCart((s) => s.setOutletId);
+  const [outletId, setOutletId] = useState<number | null>(null);
   const addRecentlyViewed = usePreferences((s) => s.addRecentlyViewed);
   const favourites = usePreferences((s) => s.favouriteRestaurantIds);
   const toggleFavourite = usePreferences((s) => s.toggleFavourite);
@@ -137,6 +140,22 @@ export default function RestaurantDetail() {
   });
 
   const restaurant = query.data?.rest;
+  const outlets = restaurant?.outlets ?? [];
+  const selectedOutlet = outlets.find((o) => o.id === outletId) ?? null;
+  // Phase 4 (Scale) — per-outlet price / availability: the outlet's price
+  // is what the customer pays (the server re-prices at checkout too).
+  const effectiveItem = useCallback((item: MenuItem): MenuItem => {
+    if (!selectedOutlet) return item;
+    const ov = selectedOutlet.price_overrides?.find((o) => o.menu_item_id === Number(item.id));
+    if (!ov) return item;
+    return { ...item, price_paise: ov.price_paise ?? item.price_paise, is_available: item.is_available && ov.is_available };
+  }, [selectedOutlet]);
+  useEffect(() => { setCartOutletId(outletId); }, [outletId, setCartOutletId]);
+  useEffect(() => {
+    // Keep the outlet selection in sync with the cart (e.g. after a reload).
+    if (cartOutletId !== null && outlets.some((o) => o.id === cartOutletId)) setOutletId(cartOutletId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query.data?.rest?.id]);
   const menuResp = query.data?.menuResp;
 
   const { menu, categories } = useMemo(() => {
@@ -184,9 +203,9 @@ export default function RestaurantDetail() {
   }, [restaurant, menuResp]);
 
   const visibleItems = useMemo(() => {
-    // Only available items are shown.
+    // Only available items are shown (outlet overrides applied).
     let list = category ? (categories.find((c) => c.key === category)?.items ?? []) : menu;
-    list = list.filter((i) => i.is_available);
+    list = list.map(effectiveItem).filter((i) => i.is_available);
     if (menuQuery.trim()) {
       const q = menuQuery.trim().toLowerCase();
       list = list.filter(
@@ -195,7 +214,7 @@ export default function RestaurantDetail() {
     }
     if (vegOnly) list = list.filter((i) => i.is_veg);
     return list;
-  }, [menu, category, categories, menuQuery, vegOnly]);
+  }, [menu, category, categories, menuQuery, vegOnly, effectiveItem]);
 
   useEffect(() => {
     if (id) addRecentlyViewed(id);
@@ -340,6 +359,23 @@ export default function RestaurantDetail() {
               </Text>
             </View>
           ) : null}
+          {outlets.length > 0 ? (
+            <View style={{ marginTop: 14 }}>
+              <Text style={{ fontSize: 13, fontWeight: "800", color: C.text }}>Choose outlet</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 8 }}>
+                <Chip label="Main restaurant" selected={outletId === null} onPress={() => setOutletId(null)} />
+                {outlets.filter((o) => o.is_active).map((o) => (
+                  <Chip key={o.id} label={o.name} selected={outletId === o.id} onPress={() => setOutletId(o.id)} />
+                ))}
+              </ScrollView>
+              {selectedOutlet ? (
+                <Text style={{ fontSize: 13, color: C.textSecondary, lineHeight: 18 }}>
+                  {selectedOutlet.address ?? ""}{selectedOutlet.pickup_counter ? ` · Pickup: ${selectedOutlet.pickup_counter}` : ""}
+                  {selectedOutlet.pickup_instructions ? ` — ${selectedOutlet.pickup_instructions}` : ""}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
           {restaurant.description ? (
             <Text style={{ fontSize: 14, color: C.textSecondary, lineHeight: 20, marginTop: 10 }}>{restaurant.description}</Text>
           ) : null}
@@ -365,21 +401,23 @@ export default function RestaurantDetail() {
           ) : null}
 
           <View style={{ backgroundColor: C.lavender, borderRadius: 12, padding: 12, marginTop: 12 }}>
-            <Text style={{ fontSize: 13, fontWeight: "800", color: C.text }}>Pickup instructions</Text>
+            <Text style={{ fontSize: 13, fontWeight: "800", color: C.text }}>Pickup instructions{selectedOutlet ? ` — ${selectedOutlet.name}` : ""}</Text>
             <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 4, lineHeight: 18 }}>
-              Collect from {capacity ? `counter 1${capacity.counter_count > 1 ? ` of ${capacity.counter_count}` : ""}` : "the main counter"} and
-              show your pickup OTP or QR code. Orders are handed over only after verification.
+              {selectedOutlet?.pickup_instructions
+                ? selectedOutlet.pickup_instructions
+                : `Collect from ${capacity ? `counter 1${capacity.counter_count > 1 ? ` of ${capacity.counter_count}` : ""}` : "the main counter"} and show your pickup OTP or QR code. Orders are handed over only after verification.`}
+              {selectedOutlet?.pickup_counter ? ` (Counter: ${selectedOutlet.pickup_counter})` : ""}
             </Text>
           </View>
 
-          {menu.filter((i) => i.is_available).length > 0 ? (
+          {menu.map(effectiveItem).filter((i) => i.is_available).length > 0 ? (
             <>
               <Text style={[styles.sectionTitle, { marginTop: 18 }]}>Best sellers</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingVertical: 10 }}>
-                {menu.filter((i) => i.is_available).slice(0, 5).map((item) => (
+                {menu.map(effectiveItem).filter((i) => i.is_available).slice(0, 5).map((item) => (
                   <Pressable
                     key={item.id}
-                    onPress={() => open && setCustomising(item)}
+                    onPress={() => open && setCustomising(effectiveItem(item))}
                     disabled={!open}
                     style={{ width: 150, borderWidth: 1, borderColor: C.border, borderRadius: 16, overflow: "hidden", backgroundColor: "#FFFFFF" }}
                   >
@@ -421,7 +459,7 @@ export default function RestaurantDetail() {
             <EmptyState title="No dishes match" body="Try a different search or category." />
           ) : (
             visibleItems.map((item) => (
-              <Pressable key={item.id} onPress={() => open && setCustomising(item)} disabled={!open}>
+              <Pressable key={item.id} onPress={() => open && setCustomising(effectiveItem(item))} disabled={!open}>
                 <View style={[styles.card, { marginBottom: 10, flexDirection: "row", gap: 12 }]}>
                   <View style={{ flex: 1 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -449,7 +487,7 @@ export default function RestaurantDetail() {
                       <PrimaryButton
                         label={open ? "Add" : "Closed"}
                         disabled={!open}
-                        onPress={() => setCustomising(item)}
+                        onPress={() => setCustomising(effectiveItem(item))}
                         style={{ paddingVertical: 8, paddingHorizontal: 16 }}
                       />
                     </View>

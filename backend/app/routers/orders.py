@@ -12,6 +12,7 @@ from app.models import (Invoice, Order, OrderItemCustomization, OrderStatusHisto
 from app.schemas import OrderCreate, OrderStatusUpdate, PickupQrVerifyIn, PickupVerifyIn
 from app.serializers import order_out
 from app.services import order_service
+from app.services import webhooks as webhook_service
 from app.services.invoices import (generate_order_invoice, invoice_html,
                                    invoice_out)
 
@@ -71,6 +72,9 @@ def create_order(request: Request, data: OrderCreate, user: User = Depends(get_c
     key = idempotency_key or data.idempotency_key
     try:
         order = order_service.create_order(db, user, data, key)
+        # Phase 4 (Scale): outbound webhook outbox — order.created is
+        # enqueued in the same transaction as the order.
+        webhook_service.enqueue_order_event(db, order, "order.created")
         db.commit()
     except HTTPException:
         db.rollback()
@@ -81,8 +85,11 @@ def create_order(request: Request, data: OrderCreate, user: User = Depends(get_c
 
 @router.get("")
 def list_orders(mine: bool = False, restaurant_id: int | None = None,
+                outlet_id: int | None = None,
                 user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     query = db.query(Order).filter(Order.deleted_at.is_(None))
+    if outlet_id is not None:
+        query = query.filter_by(outlet_id=outlet_id)
     if user.role == "customer":
         # Customers only ever see their own orders.
         query = query.filter_by(user_id=user.id)
@@ -137,7 +144,8 @@ def preview_order(data: dict, user: User = Depends(get_current_user),
         db, user, restaurant_id, raw_items,
         coupon_code=(data.get("coupon_code") or "").strip().upper() or None,
         offer_id=data.get("offer_id"),
-        outlet_id=data.get("outlet_id"))
+        outlet_id=data.get("outlet_id"),
+        points_redeemed=int(data.get("points_redeemed") or 0))
 
 
 @router.get("/{oid}/reorder-preview")
@@ -213,6 +221,11 @@ def update_status(oid: int, data: OrderStatusUpdate, user: User = Depends(get_cu
         if data.status in ("REJECTED", "CANCELLED") or data.status.startswith("REFUND"):
             log_audit(db, user.id, f"order.{data.status.lower()}", "order", oid,
                       {"status": data.status, "reason": data.reason})
+        # Phase 4 (Scale): outbound webhook events for status changes.
+        _events = {"ACCEPTED": "order.accepted", "READY": "order.ready",
+                   "CANCELLED": "order.cancelled", "REJECTED": "order.cancelled"}
+        if data.status in _events:
+            webhook_service.enqueue_order_event(db, order, _events[data.status])
         db.commit()
     except HTTPException:
         db.rollback()

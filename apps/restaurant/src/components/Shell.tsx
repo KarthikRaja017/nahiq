@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { LayoutDashboard, ClipboardList, ChefHat, UtensilsCrossed, Clock, BarChart3, CreditCard, Users, Rocket, LogOut, Menu as MenuIcon, Megaphone, Tag, Store, Wallet, Settings, Flame } from "lucide-react";
+import { LayoutDashboard, ClipboardList, ChefHat, UtensilsCrossed, Clock, BarChart3, CreditCard, Users, Rocket, LogOut, Menu as MenuIcon, Megaphone, Tag, Store, Wallet, Settings, Flame, FileBarChart, Plug } from "lucide-react";
 import { clearAuth, getStoredUser } from "@/lib/api";
 import ApprovalStatusBanner from "./ApprovalStatusBanner";
 import BackendBanner from "./BackendBanner";
@@ -18,6 +18,8 @@ const NAV = [
   { href: "/offers", label: "Offers & Coupons", icon: Tag },
   { href: "/advertising", label: "Advertising", icon: Megaphone },
   { href: "/analytics", label: "Analytics & Reports", icon: BarChart3 },
+  { href: "/reports", label: "Reports", icon: FileBarChart },
+  { href: "/integrations", label: "Integrations", icon: Plug },
   { href: "/customers", label: "Customers", icon: Users },
   { href: "/outlets", label: "Outlet Management", icon: Store },
   { href: "/payments", label: "Payments & Billing", icon: Wallet },

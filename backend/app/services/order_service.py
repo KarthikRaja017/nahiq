@@ -166,11 +166,17 @@ def _merge_customisations(item_in) -> dict | None:
     return merged or None
 
 
-def price_lines(db: Session, restaurant_id: int, raw_items: list[dict]):
+def price_lines(db: Session, restaurant_id: int, raw_items: list[dict],
+                outlet_id: int | None = None):
     """Price order lines server-side (menu price + variant/add-on deltas +
     customisation-group deltas). Returns (lines, subtotal, max_prep) where
     each line is (item, raw, unit_price, line_total, normalised, snapshots).
-    Shared by order creation and the totals preview endpoint."""
+    Shared by order creation and the totals preview endpoint.
+
+    Phase 4 (Scale): when outlet_id is given, the outlet's price override
+    replaces the menu price and an override-marked-unavailable item is
+    rejected — the price a customer pays is the outlet's price."""
+    from app.services import outlets as outlet_service
     subtotal = 0
     lines = []
     max_prep = 0
@@ -180,11 +186,14 @@ def price_lines(db: Session, restaurant_id: int, raw_items: list[dict]):
             raise HTTPException(status_code=400, detail=f"Menu item {raw['menu_item_id']} not available for this restaurant")
         if not item.is_available:
             raise HTTPException(status_code=400, detail=f"Menu item {item.name} is unavailable")
+        base_price, available = outlet_service.effective_price(db, item, outlet_id)
+        if not available:
+            raise HTTPException(status_code=400, detail=f"Menu item {item.name} is unavailable at this outlet")
         delta, normalised = price_customisations(db, item, raw.get("customisations"))
         group_delta, snapshots = customisation_engine.validate_and_price(
             db, item.id, item.name, raw.get("customisations"))
         delta += group_delta
-        unit_price = item.price_paise + delta
+        unit_price = base_price + delta
         line_total = unit_price * raw["quantity"]
         subtotal += line_total
         max_prep = max(max_prep, item.prep_time_minutes or 0)
@@ -194,14 +203,15 @@ def price_lines(db: Session, restaurant_id: int, raw_items: list[dict]):
 
 def preview_totals(db: Session, user, restaurant_id: int, raw_items: list[dict],
                    coupon_code: str | None = None, offer_id: int | None = None,
-                   outlet_id: int | None = None) -> dict:
+                   outlet_id: int | None = None, points_redeemed: int = 0) -> dict:
     """Server totals for checkout display — subtotal, discount, GST (at
     the server's GST rate, never a client-side constant) and total.
     Creates nothing. Raises 400 on an invalid coupon/offer or items."""
+    from app.services import loyalty as loyalty_service
     if coupon_code and offer_id:
         raise HTTPException(status_code=400,
                             detail="A coupon and an offer cannot be combined on one order")
-    lines, subtotal, _ = price_lines(db, restaurant_id, raw_items)
+    lines, subtotal, _ = price_lines(db, restaurant_id, raw_items, outlet_id=outlet_id)
     priced = [{"menu_item_id": item.id, "category_id": item.category_id,
                "unit_price_paise": unit_price, "quantity": raw["quantity"]}
               for item, raw, unit_price, _lt, _n, _s in lines]
@@ -220,9 +230,15 @@ def preview_totals(db: Session, user, restaurant_id: int, raw_items: list[dict],
                                          outlet_id=outlet_id)
         funding_source = offer.funding_source or "restaurant_funded"
         applied = {"type": "offer", "name": offer.name}
-    discounted_subtotal = subtotal - discount
+    points_discount = 0
+    if points_redeemed and user is not None:
+        points_discount = loyalty_service.validate_redemption(
+            db, user.id, points_redeemed, subtotal - discount)
+    discounted_subtotal = subtotal - discount - points_discount
     gst = round(discounted_subtotal * settings.GST_RATE)
     return {"subtotal_paise": subtotal, "discount_paise": discount,
+            "points_redeemed": points_redeemed,
+            "points_discount_paise": points_discount,
             "gst_paise": gst, "gst_rate": settings.GST_RATE,
             "total_paise": discounted_subtotal + gst,
             "funding_source": funding_source, "applied": applied}
@@ -303,6 +319,13 @@ def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
         raise HTTPException(
             status_code=422,
             detail="This restaurant's FSSAI licence has expired — orders are paused until it is renewed and re-verified")
+    # Phase 4 (Scale): the outlet must belong to this restaurant, and its
+    # own 15-minute capacity is enforced independently of other outlets.
+    outlet_id = getattr(data, "outlet_id", None)
+    if outlet_id:
+        from app.services import outlets as outlet_service
+        outlet_service.outlet_or_404(db, outlet_id, restaurant_id)
+        outlet_service.check_outlet_capacity_or_raise(db, outlet_id)
     # Resolve items: from cart, or from the inline items list.
     raw_items = []
     cart = None
@@ -325,7 +348,7 @@ def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
     # customisation-group deltas — never trusts client totals
     # (data.subtotal_paise / data.total_paise / per-item unit_price_paise
     # are ignored entirely).
-    lines, subtotal, max_prep = price_lines(db, restaurant_id, raw_items)
+    lines, subtotal, max_prep = price_lines(db, restaurant_id, raw_items, outlet_id=outlet_id)
     # One discount per order: a coupon and an offer can never combine.
     coupon_code = (getattr(data, "coupon_code", None) or "").strip().upper() or None
     offer_id = getattr(data, "offer_id", None)
@@ -350,6 +373,17 @@ def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
                                          user_id=user.id, outlet_id=data.outlet_id)
         funding_source = offer.funding_source or "restaurant_funded"
     discounted_subtotal = subtotal - discount
+    # Phase 4 (Scale): loyalty redemption — validated server-side against
+    # the balance and the per-order cap. The points themselves move only
+    # when the order reaches PAID (see loyalty.mark_paid); here we only
+    # record the intent and the discount on the order.
+    from app.services import loyalty as loyalty_service
+    points_redeemed = int(getattr(data, "points_redeemed", 0) or 0)
+    points_discount = 0
+    if points_redeemed:
+        points_discount = loyalty_service.validate_redemption(
+            db, user.id, points_redeemed, discounted_subtotal)
+        discounted_subtotal -= points_discount
     gst = round(discounted_subtotal * settings.GST_RATE)
     total = discounted_subtotal + gst
 
@@ -399,6 +433,8 @@ def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
                   discount_paise=discount, coupon_code=coupon_code,
                   offer_id=offer.id if offer else None,
                   discount_funding_source=funding_source,
+                  points_redeemed=points_redeemed,
+                  points_discount_paise=points_discount,
                   gst_paise=gst, total_paise=total, idempotency_key=idempotency_key)
     db.add(order)
     db.flush()
@@ -426,6 +462,20 @@ def create_order(db: Session, user, data, idempotency_key: str | None) -> Order:
                           discount_paise=discount)
     # Raises 409 if the slot is full — whole transaction rolls back.
     # Quick Pickup has no slot to reserve.
+    # Phase 4 (Scale): a slot is shared across outlets in the DB, so
+    # per-outlet slot capacity is enforced explicitly — orders for THIS
+    # outlet in this slot are counted on their own.
+    if data.pickup_slot_id and outlet_id:
+        from app.models import PickupSlot as _PickupSlot
+        _slot = db.get(_PickupSlot, data.pickup_slot_id)
+        if _slot:
+            _outlet_slot_orders = (db.query(Order)
+                                   .filter(Order.outlet_id == outlet_id,
+                                           Order.pickup_slot_id == data.pickup_slot_id,
+                                           ~Order.status.in_(("COLLECTED", "REJECTED", "CANCELLED", "REFUNDED")))
+                                   .count())
+            if _outlet_slot_orders >= (_slot.capacity or 10):
+                raise HTTPException(status_code=409, detail="This outlet's pickup slot is full — please choose another time")
     if data.pickup_slot_id:
         pickup_service.reserve_slot(db, data.pickup_slot_id, order.id, restaurant_id)
     if pickup_mode == "scheduled" and scheduled_at is not None:
@@ -464,6 +514,10 @@ def transition_status(db: Session, order: Order, new_status: str, user, reason: 
         # Release any coupon/offer redemption: the discount is freed and
         # the coupon's used_count is decremented (idempotent).
         release_redemption(db, order.id)
+        # Phase 4 (Scale): loyalty — redeemed points come back, earned
+        # points are reversed (both idempotent per order).
+        from app.services import loyalty as loyalty_service
+        loyalty_service.refund_for_cancelled_order(db, order)
         for row in (db.query(ScheduledPickupReservation)
                     .filter_by(order_id=order.id, status="reserved").all()):
             row.status = "released"

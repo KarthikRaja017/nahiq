@@ -145,6 +145,16 @@ def get_restaurant(rid: int, db: Session = Depends(get_db)):
     hours = db.query(RestaurantHour).filter_by(restaurant_id=rid).all()
     outlets = db.query(RestaurantOutlet).filter_by(restaurant_id=rid).all()
     d = restaurant_out(r, menu_items=items, hours=hours, outlets=outlets)
+    # Phase 4 (Scale): per-outlet hours + price overrides so the customer
+    # app can show each outlet's own hours/capacity and prices.
+    from app.models import OutletHour as _OutletHour, OutletItemOverride as _Override
+    for o in d.get("outlets", []):
+        o["hours"] = [{"day_of_week": h.day_of_week, "open_time": h.open_time,
+                       "close_time": h.close_time, "is_closed": h.is_closed}
+                      for h in db.query(_OutletHour).filter_by(outlet_id=o["id"]).order_by(_OutletHour.day_of_week).all()]
+        o["price_overrides"] = [{"menu_item_id": ov.menu_item_id, "price_paise": ov.price_paise,
+                                 "is_available": ov.is_available}
+                                for ov in db.query(_Override).filter_by(outlet_id=o["id"]).all()]
     d.update(_with_open_state(db, r))
     return d
 
@@ -293,7 +303,12 @@ def create_outlet(rid: int, data: OutletCreate, user: User = Depends(get_current
     # is blocked with 403; Growth allows 3, Pro 10, Founding trial = Growth.
     billing_service.require_entitlement(db, rid, "max_outlets")
     outlet = RestaurantOutlet(restaurant_id=rid, name=data.name, address=data.address,
-                              city=data.city, phone=data.phone)
+                              city=data.city, phone=data.phone,
+                              pickup_counter=data.pickup_counter,
+                              pickup_instructions=data.pickup_instructions,
+                              slot_capacity=data.slot_capacity,
+                              max_concurrent_orders=data.max_concurrent_orders,
+                              max_orders_per_15min=data.max_orders_per_15min)
     db.add(outlet)
     db.commit()
     db.refresh(outlet)

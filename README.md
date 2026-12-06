@@ -357,10 +357,27 @@ cd ..\mobile;          npx tsc --noEmit
 | Ad approval flow + Sponsored labels + real ad events | Real (admin approval required; demo payment labelled) |
 | Reorder with server re-check + diff, favourite dishes, order preview | Real |
 | My Profile / Payment History / Account Settings / support tickets | Real (backed by profile, orders and ticket endpoints) |
+| Multi-outlet management (price overrides, hours, capacity, staff, outlet analytics) | Real (server-priced at order time; plan limits enforced) |
+| Advanced reports (sales/items/peak-hours/zones/cohorts/discount funding; platform GMV/MRR/ad revenue) | Real (live DB queries; CSV export on every report) |
+| Outbound webhooks (HMAC-signed, outbox + 5-attempt retry) + aggregator intake (signed, deduped, menu-priced) | Real (generic route — **not** a live Zomato/Swiggy integration) |
+| Loyalty points + tiers (earn on PAID only, redeem with server caps, refund on cancel) | Real (rates in platform settings, never hardcoded) |
+| Automated marketing campaigns (lapsed/first-order/birthday/welcome, 7-day frequency cap) | Real (coupon + in-app notification queued; **no email/SMS sent** without a provider) |
+| KDS audible alert + print ticket | Real (Web Audio beep; print stylesheet) |
+| Scheduled report exports | CSV download real; **email export only when an email provider is configured** (marked `not_configured` until then) |
 | Notifications list + ready-to-collect counter/instructions | Real (READY creates an `order_ready` notification) |
 
 ## Verified (2026-12-06)
 
+- Phase 4 (Scale, 2026-12-06): multi-outlet management, advanced reports,
+  webhooks + aggregator intake, loyalty points/tiers, automated marketing
+  campaigns — see `docs/milestones.md` and `docs/integrations.md`. Backend
+  `pytest`: **151 passed** (136 existing + 15 new Phase 4).
+- Live 21-step Phase 4 smoke test passed (script: `/tmp/nahiq-phase4-smoke.py`,
+  not committed): second outlet at a different price → order at the outlet
+  price → webhook registered → order → webhook delivered with a valid HMAC
+  signature → points earned → 10 points redeemed at checkout → marketing
+  job queued a coupon for the lapsed customer only → reports matched the
+  real orders (GMV ₹493.50).
 - Phase 3 (Differentiation, 2026-12-06): break-time ordering, advanced kitchen capacity buckets,
   group ordering, advanced zones, personalised promotions, campaign analytics — see
   `docs/milestones.md`. Backend `pytest`: **136 passed** (121 + 15 new Phase 3).

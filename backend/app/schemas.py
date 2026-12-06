@@ -158,6 +158,8 @@ class MenuItemCreate(BaseModel):
     name: str
     description: Optional[str] = None
     price_paise: int = Field(gt=0)
+    # Phase 4 (Scale): optional cost price — margin in reports only when set.
+    cost_price_paise: Optional[int] = Field(default=None, ge=0)
     is_veg: bool = True
     is_available: bool = True
     prep_time_minutes: int = 15
@@ -168,6 +170,7 @@ class MenuItemUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     price_paise: Optional[int] = Field(default=None, gt=0)
+    cost_price_paise: Optional[int] = Field(default=None, ge=0)
     is_veg: Optional[bool] = None
     is_available: Optional[bool] = None
     prep_time_minutes: Optional[int] = None
@@ -245,6 +248,9 @@ class OrderCreate(BaseModel):
     coupon_code: Optional[str] = None
     # Phase 2 — one discount per order: coupon_code OR offer_id, never both.
     offer_id: Optional[int] = None
+    # Phase 4 (Scale) — loyalty points to redeem (server-validated; the
+    # points move only when the order reaches PAID).
+    points_redeemed: int = 0
     # Client-sent totals are IGNORED — the server recomputes subtotal/GST/
     # total from menu prices, variant/add-on deltas and the coupon.
     subtotal_paise: Optional[int] = None
@@ -289,6 +295,40 @@ class OutletCreate(BaseModel):
     address: Optional[str] = None
     city: Optional[str] = None
     phone: Optional[str] = None
+    # Phase 4 (Scale): per-outlet pickup counter / instructions / capacity.
+    pickup_counter: Optional[str] = None
+    pickup_instructions: Optional[str] = None
+    slot_capacity: int = 10
+    max_concurrent_orders: int = 10
+    max_orders_per_15min: int = 5
+
+
+class OutletUpdate(BaseModel):
+    name: Optional[str] = None
+    address: Optional[str] = None
+    city: Optional[str] = None
+    phone: Optional[str] = None
+    is_active: Optional[bool] = None
+    pickup_counter: Optional[str] = None
+    pickup_instructions: Optional[str] = None
+    slot_capacity: Optional[int] = None
+    max_concurrent_orders: Optional[int] = None
+    max_orders_per_15min: Optional[int] = None
+
+
+class OutletOverrideIn(BaseModel):
+    menu_item_id: int
+    price_paise: Optional[int] = Field(default=None, ge=0)
+    is_available: bool = True
+
+
+class OutletHoursPut(BaseModel):
+    hours: list[dict]  # [{day_of_week, open_time, close_time, is_closed}]
+
+
+class OutletStaffAssignIn(BaseModel):
+    user_id: int
+    role: str = "staff"
 
 
 class RestaurantStaffAddIn(BaseModel):

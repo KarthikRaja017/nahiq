@@ -111,12 +111,23 @@ export interface RestaurantCreateInput {
   /** Phase 3 — partner-terms acceptance, required on onboarding. */
   terms_accepted?: boolean;
 }
+export interface RestaurantOutletInfo {
+  id: number; name: string; address?: string | null; city?: string | null;
+  phone?: string | null; is_active: boolean;
+  pickup_counter?: string | null; pickup_instructions?: string | null;
+  slot_capacity?: number; max_concurrent_orders?: number; max_orders_per_15min?: number;
+  hours?: { day_of_week: number; open_time: string; close_time: string; is_closed: boolean }[];
+  price_overrides?: { menu_item_id: number; price_paise: number | null; is_available: boolean }[];
+}
+
 export interface Restaurant {
   id: string; name: string; slug: string; description?: string | null;
   city: string; area?: string | null; address?: string | null;
   cuisines: string[]; rating?: number | null; rating_count?: number | null; is_open: boolean;
   accepts_orders: boolean; avg_pickup_minutes?: number | null;
   logo_url?: string | null; cover_url?: string | null;
+  /** Phase 4 (Scale) — outlets with their own hours, capacity and prices. */
+  outlets?: RestaurantOutletInfo[];
   /** Phase 1 — active sponsored listing (labelled "Sponsored" in the app). */
   sponsored?: boolean;
   /** Phase 2 — cheapest available dish (paise); drives the price sort. */
@@ -295,7 +306,16 @@ export interface GrowthAnalytics {
 export interface OrderPreview {
   subtotal_paise: number; discount_paise: number; gst_paise: number;
   gst_rate: number; total_paise: number; funding_source: string;
+  points_redeemed?: number; points_discount_paise?: number;
   applied?: { type: "coupon" | "offer"; code?: string; name?: string } | null;
+}
+/** Phase 4 (Scale) — loyalty account + tier. */
+export interface LoyaltyAccount {
+  user_id: number; points_balance: number; lifetime_earned: number;
+  tier: string; trailing_90d_spend_paise: number;
+  earn_paise_per_point: number; point_value_paise: number;
+  max_redeem_percent: number; date_of_birth?: string | null;
+  transactions: { id: number; order_id: number | null; kind: string; points: number; balance_after: number; reason: string | null; created_at: string | null }[];
 }
 export interface ReorderLine {
   menu_item_id: number; name: string; image_url?: string | null;
@@ -821,8 +841,10 @@ export function createClient(opts: ClientOptions = {}) {
     reviewAdCampaign: (id: number | string, approved: boolean, reason?: string) =>
       req<AdCampaign>(`/admin/ads/${id}/review`, { method: "POST", body: JSON.stringify({ approved, reason }) }),
     // ---- Phase 2: order preview + reorder ----
-    previewOrder: (payload: { restaurant_id: number; items: { menu_item_id: number | string; quantity: number; customisations?: unknown; variant_id?: number; addon_ids?: number[] }[]; coupon_code?: string; offer_id?: number; outlet_id?: number }) =>
+    previewOrder: (payload: { restaurant_id: number; items: { menu_item_id: number | string; quantity: number; customisations?: unknown; variant_id?: number; addon_ids?: number[] }[]; coupon_code?: string; offer_id?: number; outlet_id?: number; points_redeemed?: number }) =>
       req<OrderPreview>("/orders/preview", { method: "POST", body: JSON.stringify(payload) }),
+    // ---- Phase 4 (Scale): loyalty ----
+    getMyLoyalty: () => req<LoyaltyAccount>("/loyalty/me"),
     reorderPreview: (orderId: number | string) =>
       req<ReorderPreview>(`/orders/${orderId}/reorder-preview`),
     // ---- Phase 2: favourite items / profile ----
