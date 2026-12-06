@@ -1,39 +1,13 @@
-import React, { useMemo, useState } from "react";
-import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import React, { useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { X } from "lucide-react-native";
-import { z } from "zod";
-import type { MenuItem } from "@nahiq/api-client";
+import type { ItemAddon, ItemVariant, MenuItem } from "@nahiq/api-client";
+import { api } from "../lib/api";
 import { C, PrimaryButton, R, VegMark, styles } from "./ui";
 import { inr } from "../lib/format";
 import type { CartCustomisations } from "../store/cart";
 
-/**
- * Menu customisation sheet.
- *
- * NOTE: the option groups here (sizes / spice / add-ons) are the mobile
- * demo groups. When the restaurant has real server-side variants/add-ons
- * (GET /menu-items/{id}/variants|addons), the server resolves the chosen
- * size/add-on NAMES against them and prices the order from the DB —
- * customisations are sent in the order item's `customisations` field and
- * the server recomputes totals, so the backend total is final.
- */
-const SIZES = [
-  { label: "Regular", deltaPaise: 0 },
-  { label: "Medium", deltaPaise: 2000 },
-  { label: "Large", deltaPaise: 4000 },
-] as const;
 const SPICES = ["Mild", "Medium", "Hot"] as const;
-const ADD_ONS = [
-  { label: "Extra cheese", deltaPaise: 3000 },
-  { label: "Extra topping", deltaPaise: 2500 },
-  { label: "Extra sauce", deltaPaise: 1500 },
-] as const;
-
-const customisationSchema = z.object({
-  size: z.string().min(1, "Please choose a size"),
-  spice: z.string().optional(),
-  addOns: z.array(z.string()).default([]),
-});
 
 export interface CustomisedSelection {
   customisations: CartCustomisations;
@@ -48,48 +22,78 @@ export function CustomiseSheet(props: {
   onAdd: (selection: CustomisedSelection, quantity: number) => void;
 }) {
   const { visible, item, onClose, onAdd } = props;
-  const [size, setSize] = useState<string>("Regular");
+  const [variants, setVariants] = useState<ItemVariant[]>([]);
+  const [addons, setAddons] = useState<ItemAddon[]>([]);
+  const [loadingOpts, setLoadingOpts] = useState(false);
+  const [selectedVariantId, setSelectedVariantId] = useState<number | null>(null);
   const [spice, setSpice] = useState<string | undefined>(undefined);
-  const [addOns, setAddOns] = useState<string[]>([]);
+  const [selectedAddonIds, setSelectedAddonIds] = useState<number[]>([]);
   const [quantity, setQuantity] = useState(1);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!visible || !item) return;
+    let live = true;
+    setLoadingOpts(true);
+    setVariants([]);
+    setAddons([]);
+    setSelectedVariantId(null);
+    setSelectedAddonIds([]);
+    setSpice(undefined);
+    setQuantity(1);
+    setError(null);
+    void Promise.all([
+      api.listVariants(String(item.id)).catch(() => []),
+      api.listAddons(String(item.id)).catch(() => []),
+    ]).then(([v, a]) => {
+      if (!live) return;
+      const availV = v.filter((x) => x.is_available);
+      const availA = a.filter((x) => x.is_available);
+      setVariants(availV);
+      setAddons(availA);
+      setSelectedVariantId(availV[0]?.id ?? null);
+      setLoadingOpts(false);
+    });
+    return () => { live = false; };
+  }, [visible, item]);
+
   const delta = useMemo(() => {
-    const sizeDelta = SIZES.find((s) => s.label === size)?.deltaPaise ?? 0;
-    const addOnDelta = ADD_ONS.filter((a) => addOns.includes(a.label)).reduce(
-      (n, a) => n + a.deltaPaise,
-      0,
-    );
-    return sizeDelta + addOnDelta;
-  }, [size, addOns]);
+    const vDelta = variants.find((v) => v.id === selectedVariantId)?.price_delta_paise ?? 0;
+    const aDelta = addons
+      .filter((a) => selectedAddonIds.includes(a.id))
+      .reduce((n, a) => n + (a.price_paise || 0), 0);
+    return vDelta + aDelta;
+  }, [variants, addons, selectedVariantId, selectedAddonIds]);
 
   if (!item) return null;
   const unitPrice = item.price_paise + delta;
 
   const handleAdd = () => {
-    const parsed = customisationSchema.safeParse({ size, spice, addOns });
-    if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "Please complete the required options");
+    const chosenVariant = variants.find((v) => v.id === selectedVariantId);
+    if (variants.length > 0 && !chosenVariant) {
+      setError("Please choose a size / variant");
       return;
     }
-    const parts = [size, spice, ...addOns].filter(Boolean);
+    const chosenAddons = addons.filter((a) => selectedAddonIds.includes(a.id));
+    const customisations: CartCustomisations = {};
+    if (chosenVariant) customisations.size = chosenVariant.name;
+    if (spice) customisations.spice = spice;
+    if (chosenAddons.length > 0) customisations.addOns = chosenAddons.map((a) => a.name);
+
+    const parts = [chosenVariant?.name, spice, ...chosenAddons.map((a) => a.name)].filter(Boolean);
     onAdd(
       {
-        customisations: { size, spice, addOns },
+        customisations,
         label: parts.join(" · "),
         unitPricePaise: unitPrice,
       },
       quantity,
     );
-    setSize("Regular");
-    setSpice(undefined);
-    setAddOns([]);
-    setQuantity(1);
     setError(null);
   };
 
-  const toggleAddOn = (label: string) =>
-    setAddOns((prev) => (prev.includes(label) ? prev.filter((x) => x !== label) : [...prev, label]));
+  const toggleAddOn = (id: number) =>
+    setSelectedAddonIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -112,29 +116,39 @@ export function CustomiseSheet(props: {
             </View>
           </View>
 
-          <Text style={[styles.fieldLabel, { marginTop: 20 }]}>Size (required)</Text>
-          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-            {SIZES.map((s) => (
-              <Pressable
-                key={s.label}
-                onPress={() => setSize(s.label)}
-                style={{
-                  paddingHorizontal: 14,
-                  paddingVertical: 10,
-                  borderRadius: R.md,
-                  borderWidth: 1,
-                  borderColor: size === s.label ? C.primaryPurple : C.border,
-                  backgroundColor: size === s.label ? C.lavender : "#FFFFFF",
-                }}
-              >
-                <Text style={{ fontWeight: "600", color: C.text, fontSize: 14 }}>
-                  {s.label}
-                  {s.deltaPaise > 0 ? ` (+${inr(s.deltaPaise)})` : ""}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-          {error ? <Text style={styles.fieldError}>{error}</Text> : null}
+          {loadingOpts ? (
+            <View style={{ paddingVertical: 20, alignItems: "center" }}>
+              <ActivityIndicator color={C.primaryPurple} />
+            </View>
+          ) : null}
+
+          {variants.length > 0 ? (
+            <>
+              <Text style={[styles.fieldLabel, { marginTop: 20 }]}>Size / Variant (required)</Text>
+              <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+                {variants.map((v) => (
+                  <Pressable
+                    key={v.id}
+                    onPress={() => setSelectedVariantId(v.id)}
+                    style={{
+                      paddingHorizontal: 14,
+                      paddingVertical: 10,
+                      borderRadius: R.md,
+                      borderWidth: 1,
+                      borderColor: selectedVariantId === v.id ? C.primaryPurple : C.border,
+                      backgroundColor: selectedVariantId === v.id ? C.lavender : "#FFFFFF",
+                    }}
+                  >
+                    <Text style={{ fontWeight: "600", color: C.text, fontSize: 14 }}>
+                      {v.name}
+                      {v.price_delta_paise > 0 ? ` (+${inr(v.price_delta_paise)})` : ""}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              {error ? <Text style={styles.fieldError}>{error}</Text> : null}
+            </>
+          ) : null}
 
           <Text style={[styles.fieldLabel, { marginTop: 20 }]}>Spice level (optional)</Text>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
@@ -156,20 +170,24 @@ export function CustomiseSheet(props: {
             ))}
           </View>
 
-          <Text style={[styles.fieldLabel, { marginTop: 20 }]}>Add-ons (optional)</Text>
-          {ADD_ONS.map((a) => {
-            const selected = addOns.includes(a.label);
-            return (
-              <Pressable
-                key={a.label}
-                onPress={() => toggleAddOn(a.label)}
-                style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border }}
-              >
-                <Text style={{ fontSize: 14, color: C.text, fontWeight: selected ? "700" : "400" }}>{a.label}</Text>
-                <Text style={{ fontSize: 14, color: C.textSecondary }}>+{inr(a.deltaPaise)}</Text>
-              </Pressable>
-            );
-          })}
+          {addons.length > 0 ? (
+            <>
+              <Text style={[styles.fieldLabel, { marginTop: 20 }]}>Add-ons (optional)</Text>
+              {addons.map((a) => {
+                const selected = selectedAddonIds.includes(a.id);
+                return (
+                  <Pressable
+                    key={a.id}
+                    onPress={() => toggleAddOn(a.id)}
+                    style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.border }}
+                  >
+                    <Text style={{ fontSize: 14, color: C.text, fontWeight: selected ? "700" : "400" }}>{a.name}</Text>
+                    <Text style={{ fontSize: 14, color: C.textSecondary }}>+{inr(a.price_paise)}</Text>
+                  </Pressable>
+                );
+              })}
+            </>
+          ) : null}
         </ScrollView>
         <View style={{ padding: 16, borderTopWidth: 1, borderTopColor: C.border, flexDirection: "row", gap: 12, alignItems: "center" }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
@@ -183,6 +201,7 @@ export function CustomiseSheet(props: {
           </View>
           <PrimaryButton
             label={`Add — ${inr(unitPrice * quantity)}`}
+            disabled={loadingOpts}
             onPress={handleAdd}
             style={{ flex: 1 }}
           />

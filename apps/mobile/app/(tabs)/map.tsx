@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
@@ -19,10 +19,18 @@ export default function MapScreen() {
   const coords = useLocation((s) => s.coords);
   const label = useLocation((s) => s.label);
   const locStatus = useLocation((s) => s.status);
+  const locHydrated = useLocation((s) => s.hydrated);
+  const locError = useLocation((s) => s.error);
   const requestCurrentLocation = useLocation((s) => s.requestCurrentLocation);
   const [radius, setRadius] = useState<number>(DEFAULT_NEARBY_RADIUS_KM);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
+
+  useEffect(() => {
+    if (locHydrated && coords === null && locStatus === "idle") {
+      void requestCurrentLocation();
+    }
+  }, [locHydrated, coords, locStatus, requestCurrentLocation]);
 
   const centre = coords ?? CHENNAI_DEFAULT_COORDS;
 
@@ -69,6 +77,9 @@ export default function MapScreen() {
         <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 4 }}>
           {coords ? `Showing places near ${label ?? "you"}` : "Showing T. Nagar — share your location for places near you."}
         </Text>
+        {locError ? (
+          <Text style={{ fontSize: 12, color: C.danger, marginTop: 6 }}>{locError}</Text>
+        ) : null}
 
         <View style={{ flexDirection: "row", gap: 8, marginTop: 14 }}>
           <Pressable

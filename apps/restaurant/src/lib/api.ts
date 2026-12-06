@@ -19,6 +19,12 @@ export function getStoredUser(): { id: number | string; email: string; role: str
   try { return JSON.parse(localStorage.getItem("nahiq_user") || "null"); } catch { return null; }
 }
 export function saveAuth(token: string, user: unknown) {
+  const prev = getStoredUser();
+  const nextId = (user as { id?: number | string } | null)?.id;
+  if (!prev || prev.id !== nextId) {
+    localStorage.removeItem("nahiq_restaurant_id");
+    localStorage.removeItem("nahiq_restaurant_name");
+  }
   localStorage.setItem("nahiq_token", token);
   localStorage.setItem("nahiq_user", JSON.stringify(user));
 }
@@ -26,6 +32,8 @@ export function clearAuth() {
   localStorage.removeItem("nahiq_token");
   localStorage.removeItem("nahiq_user");
   localStorage.removeItem("nahiq_support_view");
+  localStorage.removeItem("nahiq_restaurant_id");
+  localStorage.removeItem("nahiq_restaurant_name");
 }
 
 /** True when a Super Admin is inside this portal in the read-only support

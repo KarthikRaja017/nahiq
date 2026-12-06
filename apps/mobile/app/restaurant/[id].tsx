@@ -27,30 +27,62 @@ export default function RestaurantDetail() {
 
   const query = useQuery({
     queryKey: ["restaurant", id],
-    queryFn: () => api.getRestaurant(id),
+    queryFn: async () => {
+      const [rest, menuResp] = await Promise.all([
+        api.getRestaurant(id),
+        api.getRestaurantMenu(id).catch(() => null),
+      ]);
+      return { rest, menuResp };
+    },
     enabled: Boolean(id),
   });
 
-  const restaurant = query.data;
-  const menu = restaurant?.menu ?? [];
+  const restaurant = query.data?.rest;
+  const menuResp = query.data?.menuResp;
 
-  // The contract carries only `category_id` per menu item — no category names.
-  // Group by category_id and label groups generically until the backend
-  // returns category names.
-  const categories = useMemo(() => {
+  const { menu, categories } = useMemo(() => {
+    const normalizeItem = (item: MenuItem): MenuItem => ({
+      ...item,
+      id: String(item.id),
+      category_id: item.category_id != null ? String(item.category_id) : null,
+      prep_minutes: item.prep_minutes ?? item.prep_time_minutes ?? null,
+    });
+
+    if (menuResp?.categories) {
+      const cats = menuResp.categories
+        .map((c) => ({
+          key: String(c.id),
+          label: c.name,
+          items: (c.items ?? []).map(normalizeItem),
+        }))
+        .filter((c) => c.items.length > 0);
+      const uncat = (menuResp.uncategorised ?? []).map(normalizeItem);
+      if (uncat.length > 0) {
+        cats.push({ key: "menu", label: "Menu", items: uncat });
+      }
+      return {
+        menu: cats.flatMap((c) => c.items),
+        categories: cats,
+      };
+    }
+
+    const raw = (restaurant?.menu_items ?? restaurant?.menu ?? []).map(normalizeItem);
     const seen = new Map<string, MenuItem[]>();
-    for (const item of menu) {
+    for (const item of raw) {
       const key = item.category_id ?? "menu";
       const list = seen.get(key) ?? [];
       list.push(item);
       seen.set(key, list);
     }
-    return [...seen.entries()].map(([key, items]) => ({
-      key,
-      label: key === "menu" ? "Menu" : `Category ${key.slice(0, 6)}`,
-      items,
-    }));
-  }, [menu]);
+    return {
+      menu: raw,
+      categories: [...seen.entries()].map(([key, items]) => ({
+        key,
+        label: key === "menu" ? "Menu" : `Category ${key.slice(0, 6)}`,
+        items,
+      })),
+    };
+  }, [restaurant, menuResp]);
 
   const visibleItems = useMemo(() => {
     let list = category ? (categories.find((c) => c.key === category)?.items ?? []) : menu;
@@ -79,7 +111,8 @@ export default function RestaurantDetail() {
       customisations: selection.customisations,
       customisationLabel: selection.label,
     };
-    const result = addItem(restaurant.id, restaurant.name, payload, quantity);
+    const restId = String(restaurant.id);
+    const result = addItem(restId, restaurant.name, payload, quantity);
     if (result === "conflict") {
       Alert.alert(
         "Start a new order?",
@@ -89,7 +122,7 @@ export default function RestaurantDetail() {
           {
             text: "Clear & add",
             style: "destructive",
-            onPress: () => replaceWith(restaurant.id, restaurant.name, payload, quantity),
+            onPress: () => replaceWith(restId, restaurant.name, payload, quantity),
           },
         ],
       );
@@ -209,7 +242,7 @@ export default function RestaurantDetail() {
         </View>
       </ScrollView>
 
-      {cartCount > 0 && cartRestaurantId === restaurant.id ? (
+      {cartCount > 0 && cartRestaurantId === String(restaurant.id) ? (
         <Pressable
           onPress={() => router.push("/cart")}
           style={{ position: "absolute", left: 16, right: 16, bottom: 20, backgroundColor: C.primaryPurple, borderRadius: 14, paddingVertical: 15, paddingHorizontal: 16, flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}

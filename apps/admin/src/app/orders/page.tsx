@@ -32,7 +32,7 @@ export default function AdminOrdersPage() {
         <Card className="p-2"><Table head={["Order", "Restaurant", "Created", "Total", "Order status", "Payment", "Invoice"]}>
           {shown.map(o => (
             <tr key={o.id} className="border-b border-line">
-              <td className="px-3 py-2 font-semibold">#{o.order_number}</td>
+              <td className="px-3 py-2 font-semibold">#{o.order_number ?? String(o.id)}</td>
               <td className="px-3 py-2 font-mono text-xs">{String(o.restaurant_id).slice(0, 8)}…</td>
               <td className="px-3 py-2">{fmtTime(o.created_at)}</td>
               <td className="px-3 py-2">{inr(o.total_paise)}</td>

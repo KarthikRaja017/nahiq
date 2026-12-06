@@ -12,12 +12,12 @@ export default function OrderCard({ order, onChanged, showOtp = true }: { order:
   const [otpOpen, setOtpOpen] = useState(false); const [otp, setOtp] = useState("");
   async function doStatus(status: import("@/lib/api").OrderStatus, r?: string) {
     setBusy(status); setError("");
-    try { await authedApi().updateOrderStatus(order.id, status, r); onChanged(); }
+    try { await authedApi().updateOrderStatus(order.id, status, r); window.dispatchEvent(new Event("nahiq:orders-changed")); onChanged(); }
     catch (e) { setError(errMsg(e)); } finally { setBusy(""); }
   }
   async function doVerify() {
     setBusy("verify"); setError("");
-    try { await authedApi().verifyPickup(order.id, otp); setOtpOpen(false); setOtp(""); onChanged(); }
+    try { await authedApi().verifyPickup(order.id, otp); setOtpOpen(false); setOtp(""); window.dispatchEvent(new Event("nahiq:orders-changed")); onChanged(); }
     catch (e) { setError(errMsg(e)); } finally { setBusy(""); }
   }
   async function openInvoice() {
@@ -28,17 +28,22 @@ export default function OrderCard({ order, onChanged, showOtp = true }: { order:
       if (w) { w.document.write(html); w.document.close(); }
     } catch (e) { setError(errMsg(e)); } finally { setBusy(""); }
   }
-  const items = (order as unknown as { items?: { name: string; quantity: number; customisations?: Record<string, unknown> }[] }).items ?? [];
+  const orderNum = order.order_number ?? String(order.id);
+  const items = order.items ?? [];
   return (
     <div className="rounded-2xl border border-line bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div><p className="font-extrabold text-ink">#{order.order_number}</p><p className="text-xs text-muted">{fmtTime(order.created_at)} · {minsAgo(order.created_at)}</p></div>
+        <div><p className="font-extrabold text-ink">#{orderNum}</p><p className="text-xs text-muted">{fmtTime(order.created_at)} · {minsAgo(order.created_at)}</p></div>
         <div className="flex gap-2"><Badge status={order.status} /><Badge status={order.payment_status}>{order.payment_status}</Badge></div>
       </div>
       <div className="mt-3 space-y-1 text-sm">
-        {items.length ? items.map((it, i) => (
-          <p key={i} className="flex justify-between"><span>{it.quantity} × {it.name}{it.customisations ? ` (${Object.entries(it.customisations).map(([k, v]) => `${k}: ${String(v)}`).join(", ")})` : ""}</span></p>
-        )) : <p className="text-muted">Items not included in this order payload — see order detail via API.</p>}
+        {items.length ? items.map((it, i) => {
+          const itemName = it.name ?? it.item_name ?? "Item";
+          const cust = it.customisations && Object.keys(it.customisations).length
+            ? ` (${Object.entries(it.customisations).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`).join(", ")})`
+            : "";
+          return <p key={i} className="flex justify-between"><span>{it.quantity} × {itemName}{cust}</span></p>;
+        }) : <p className="text-muted">Items not included in this order payload — see order detail via API.</p>}
       </div>
       <div className="mt-3 flex flex-wrap justify-between gap-2 border-t border-line pt-3 text-sm">
         <span className="font-extrabold">{inr(order.total_paise)}</span>
@@ -67,7 +72,7 @@ export default function OrderCard({ order, onChanged, showOtp = true }: { order:
         <div className="mt-4 flex justify-end gap-2"><Button variant="outline" onClick={() => setRejectOpen(false)}>Cancel</Button>
           <Button variant="danger" disabled={!reason.trim()} onClick={() => { setRejectOpen(false); void doStatus("REJECTED", reason); }}>Reject order</Button></div>
       </Dialog>
-      <Dialog open={otpOpen} onOpenChange={setOtpOpen} title={`Verify pickup — #${order.order_number}`}>
+      <Dialog open={otpOpen} onOpenChange={setOtpOpen} title={`Verify pickup — #${orderNum}`}>
         <p className="text-sm text-muted">Ask the customer for the pickup OTP shown in their app, then enter it here. This calls POST /orders/{order.id}/pickup-verify.</p>
         <div className="mt-3"><Label>Pickup OTP</Label><Input inputMode="numeric" value={otp} onChange={e => setOtp(e.target.value)} placeholder="6-digit OTP" /></div>
         <div className="mt-4 flex justify-end gap-2"><Button variant="outline" onClick={() => setOtpOpen(false)}>Cancel</Button>

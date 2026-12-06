@@ -24,7 +24,7 @@ export default function KdsPage() {
   }, [rid]);
   useEffect(() => { setNow(Date.now()); void load(); const t = setInterval(() => void load(), 15000); const clock = setInterval(() => setNow(Date.now()), 30000); return () => { clearInterval(t); clearInterval(clock); }; }, [load]);
   async function advance(o: Order, status: OrderStatus) {
-    try { await authedApi().updateOrderStatus(o.id, status); void load(); } catch (e) { setError(errMsg(e)); }
+    try { await authedApi().updateOrderStatus(o.id, status); window.dispatchEvent(new Event("nahiq:orders-changed")); void load(); } catch (e) { setError(errMsg(e)); }
   }
   if (loading) return <Spinner />;
   return (
@@ -43,11 +43,11 @@ export default function KdsPage() {
                   const delayed = ageMin > 30 && col.status !== "READY";
                   return (
                     <div key={o.id} className="rounded-xl border border-line bg-white p-3">
-                      <p className="text-lg font-extrabold">#{o.order_number}</p>
+                      <p className="text-lg font-extrabold">#{o.order_number ?? String(o.id)}</p>
                       <p className="text-sm text-muted">{fmtTime(o.created_at)} · {minsAgo(o.created_at)}</p>
                       <p className="mt-1 text-sm font-bold">Prep timer: {ageMin}m</p>
                       {delayed && <p className="mt-1 rounded-lg bg-red-100 px-2 py-1 text-xs font-bold text-red-800">⚠ Delayed — past 30 min</p>}
-                      <p className="mt-1 text-sm">{((o as unknown as { items?: { name: string; quantity: number }[] }).items ?? []).map(i => `${i.quantity}× ${i.name}`).join(", ") || "Items not in payload"}</p>
+                      <p className="mt-1 text-sm">{(o.items ?? []).map(i => `${i.quantity}× ${i.name ?? i.item_name ?? "Item"}`).join(", ") || "Items not in payload"}</p>
                       <p className="mt-1 text-sm font-bold">{inr(o.total_paise)}</p>
                       {col.next && <Button className="mt-2 w-full px-2 py-1.5 text-xs" onClick={() => void advance(o, col.next!.status)}>{col.next.label}</Button>}
                     </div>

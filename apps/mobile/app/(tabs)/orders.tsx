@@ -45,7 +45,7 @@ export default function OrdersScreen() {
         style={{ borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 14, marginBottom: 12, backgroundColor: "#FFFFFF" }}
       >
         <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-          <Text style={{ fontWeight: "700", color: C.text, fontSize: 15 }}>Order {o.order_number}</Text>
+          <Text style={{ fontWeight: "700", color: C.text, fontSize: 15 }}>Order #{o.order_number ?? String(o.id)}</Text>
           <Text style={{ fontWeight: "700", color: meta.color, fontSize: 13 }}>{meta.label}</Text>
         </View>
         <Text style={{ color: C.textSecondary, fontSize: 13, marginTop: 4 }}>{timeAgo(o.created_at)}</Text>
@@ -81,7 +81,7 @@ export default function OrdersScreen() {
       ) : (
         <FlatList
           data={[...active, ...history]}
-          keyExtractor={(o) => o.id}
+          keyExtractor={(o) => String(o.id)}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
           ListHeaderComponent={
             active.length > 0 ? (

@@ -59,7 +59,10 @@ export default function DashboardPage() {
   const count = (s: string) => today.filter(o => o.status === s).length;
   const sales = today.filter(o => ["PAID", "AUTHORIZED"].includes(o.payment_status) || o.status === "COLLECTED").reduce((s, o) => s + o.total_paise, 0);
   const popular = new Map<string, number>();
-  today.forEach(o => ((o as unknown as { items?: { name: string; quantity: number }[] }).items ?? []).forEach(it => popular.set(it.name, (popular.get(it.name) ?? 0) + it.quantity)));
+  today.forEach(o => (o.items ?? []).forEach(it => {
+    const label = it.name ?? it.item_name;
+    if (label) popular.set(label, (popular.get(label) ?? 0) + it.quantity);
+  }));
   const topItems = [...popular.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
 
   if (loading) return <Spinner />;

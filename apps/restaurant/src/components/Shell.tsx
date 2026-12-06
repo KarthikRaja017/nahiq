@@ -7,6 +7,7 @@ import { LayoutDashboard, ClipboardList, ChefHat, UtensilsCrossed, Clock, BarCha
 import { clearAuth, getStoredUser } from "@/lib/api";
 import ApprovalStatusBanner from "./ApprovalStatusBanner";
 import BackendBanner from "./BackendBanner";
+import PendingOrderAlert from "./PendingOrderAlert";
 import { cn } from "./ui";
 
 const NAV = [
@@ -32,21 +33,29 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [supportView, setSupportView] = useState(false);
   const [open, setOpen] = useState(false);
   useEffect(() => {
+    if (pathname === "/login") {
+      setUser(null);
+      setBlocked(null);
+      setSupportView(false);
+      return;
+    }
     const u = getStoredUser();
     setUser(u);
     setRestName(localStorage.getItem("nahiq_restaurant_name") || "My Restaurant");
     if (pathname === "/onboarding") return; // self-registration: guests may onboard
-    if (!u) { router.replace("/login"); return; }
+    if (!u) { setBlocked(null); router.replace("/login"); return; }
     if (u.role === "super_admin") {
       // Read-only support view: the backend allows super_admin scope, but
       // this portal's write actions are for shop owners — no write paths
       // are built for super_admin here.
+      setBlocked(null);
       setSupportView(true);
       localStorage.setItem("nahiq_support_view", "1");
       return;
     }
+    setSupportView(false);
     localStorage.removeItem("nahiq_support_view");
-    if (u.role !== "shop_owner") setBlocked(u.role);
+    setBlocked(u.role !== "shop_owner" ? u.role : null);
   }, [router, pathname]);
   if (pathname === "/login") return <>{children}</>;
   if (blocked) {
@@ -74,6 +83,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-[#FBF9FF]">
       <BackendBanner />
       <ApprovalStatusBanner />
+      <PendingOrderAlert />
       {supportView && (
         <div className="bg-violet-100 px-4 py-2 text-center text-sm font-bold text-violet-900">
           Support view — you are signed in as a Super Admin. This portal is read-only for you: menu, order and availability changes are made by the shop owner.

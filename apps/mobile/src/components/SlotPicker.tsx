@@ -1,16 +1,14 @@
-import React, { useCallback, useMemo, useRef } from "react";
-import { Pressable, Text, View } from "react-native";
+import React from "react";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import BottomSheet, { BottomSheetFlatList } from "@gorhom/bottom-sheet";
 import type { PickupSlot } from "@nahiq/api-client";
 import { api } from "../lib/api";
 import { dateLabel, slotLabel } from "../lib/format";
 import { C, EmptyState, ErrorView, LoadingView } from "./ui";
 
 /**
- * Pickup slot picker rendered as a @gorhom/bottom-sheet.
- * If the bottom-sheet library ever breaks a native build, replace this
- * component with a plain Modal list — the query + selection API stays the same.
+ * Inline pickup slot picker rendered inside a nested ScrollView so it works
+ * cleanly inside Checkout's ScrollView without VirtualizedList nesting warnings.
  */
 export function SlotPicker(props: {
   restaurantId: string;
@@ -19,8 +17,6 @@ export function SlotPicker(props: {
   onSelect: (slot: PickupSlot) => void;
 }) {
   const { restaurantId, date, selectedId, onSelect } = props;
-  const sheetRef = useRef<BottomSheet>(null);
-  const snapPoints = useMemo(() => ["55%", "85%"], []);
 
   const query = useQuery({
     queryKey: ["slots", restaurantId, date],
@@ -28,18 +24,9 @@ export function SlotPicker(props: {
     enabled: restaurantId.length > 0 && date.length > 0,
   });
 
-  const handleSheetChange = useCallback((_index: number) => undefined, []);
-
   return (
-    <BottomSheet
-      ref={sheetRef}
-      index={0}
-      snapPoints={snapPoints}
-      onChange={handleSheetChange}
-      enablePanDownToClose={false}
-      backgroundStyle={{ backgroundColor: "#FFFFFF" }}
-    >
-      <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+    <View style={{ flex: 1, backgroundColor: "#FFFFFF", paddingTop: 14 }}>
+      <View style={{ paddingHorizontal: 16, paddingBottom: 10 }}>
         <Text style={{ fontSize: 17, fontWeight: "700", color: C.text }}>Pickup slots</Text>
         <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 2 }}>{dateLabel(date)}</Text>
       </View>
@@ -56,15 +43,16 @@ export function SlotPicker(props: {
           body="There are no pickup slots for this date yet. Try another date, or pick the earliest available slot from the restaurant page."
         />
       ) : (
-        <BottomSheetFlatList
-          data={query.data ?? []}
-          keyExtractor={(s) => s.id}
-          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
-          renderItem={({ item }) => {
+        <ScrollView
+          nestedScrollEnabled
+          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16 }}
+        >
+          {(query.data ?? []).map((item) => {
             const full = item.remaining <= 0;
-            const selected = item.id === selectedId;
+            const selected = String(item.id) === String(selectedId);
             return (
               <Pressable
+                key={String(item.id)}
                 disabled={full}
                 onPress={() => onSelect(item)}
                 style={{
@@ -87,9 +75,9 @@ export function SlotPicker(props: {
                 </Text>
               </Pressable>
             );
-          }}
-        />
+          })}
+        </ScrollView>
       )}
-    </BottomSheet>
+    </View>
   );
 }

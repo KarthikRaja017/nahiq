@@ -1,10 +1,11 @@
 "use client";
 export const dynamic = "force-dynamic";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { authedApi, errMsg, type Order, type OrderStatus } from "@/lib/api";
+import { useCallback, useEffect, useState } from "react";
+import { authedApi, errMsg, type Order } from "@/lib/api";
 import { restaurantId } from "@/lib/orders";
-import { beep } from "@/lib/format";
+import { unlockAudio } from "@/lib/format";
 import OrderCard from "@/components/OrderCard";
+import { isOrderSoundEnabled } from "@/components/PendingOrderAlert";
 import { Button, Empty, ErrorBox, Select, Spinner, Toggle } from "@/components/ui";
 
 const FILTERS: { value: string; label: string }[] = [
@@ -18,23 +19,25 @@ export default function OrdersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [filter, setFilter] = useState("ALL");
   const [loading, setLoading] = useState(true); const [error, setError] = useState("");
-  const [sound, setSound] = useState(false);
-  const prevPending = useRef(0);
+  const [sound, setSound] = useState(true);
   const rid = restaurantId();
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
       const list = await authedApi().listOrders(rid ? { restaurant_id: rid } : {});
-      const pending = list.filter(o => o.status === "PENDING_ACCEPTANCE").length;
-      if (sound && pending > prevPending.current && prevPending.current > 0) beep();
-      prevPending.current = pending;
       setOrders(list); setError("");
     } catch (e) { if (!silent) setError(errMsg(e)); } finally { if (!silent) setLoading(false); }
-  }, [rid, sound]);
+  }, [rid]);
 
-  useEffect(() => { setSound(localStorage.getItem("nahiq_order_sound") === "1"); void load(); }, [load]);
-  useEffect(() => { const t = setInterval(() => void load(true), 15000); return () => clearInterval(t); }, [load]);
+  useEffect(() => {
+    setSound(isOrderSoundEnabled());
+    void load();
+    const onSound = () => setSound(isOrderSoundEnabled());
+    window.addEventListener("nahiq:sound-changed", onSound);
+    return () => window.removeEventListener("nahiq:sound-changed", onSound);
+  }, [load]);
+  useEffect(() => { const t = setInterval(() => void load(true), 5000); return () => clearInterval(t); }, [load]);
 
   const shown = filter === "ALL" ? orders : orders.filter(o => o.status === filter);
   return (
@@ -43,12 +46,17 @@ export default function OrdersPage() {
         <h1 className="text-2xl font-extrabold">Orders</h1>
         <div className="flex items-center gap-3">
           <label className="flex items-center gap-2 text-sm font-semibold text-muted">
-            <Toggle checked={sound} onChange={v => { setSound(v); localStorage.setItem("nahiq_order_sound", v ? "1" : "0"); }} label="Audible new-order alert" />
-            Audible alert <span className="font-normal">(beep on new pending order, off by default)</span></label>
+            <Toggle checked={sound} onChange={v => {
+              setSound(v);
+              localStorage.setItem("nahiq_order_sound", v ? "1" : "0");
+              window.dispatchEvent(new Event("nahiq:sound-changed"));
+              if (v) void unlockAudio();
+            }} label="Audible new-order alert" />
+            Audible alert <span className="font-normal">(repeats until pending orders are accepted)</span></label>
           <Button variant="outline" onClick={() => void load()}>Refresh</Button>
         </div>
       </div>
-      <p className="text-xs text-muted">Auto-refreshes every 15s. Only the transitions the backend state machine allows are offered on each card.</p>
+      <p className="text-xs text-muted">Auto-refreshes every 5s. Only the transitions the backend state machine allows are offered on each card.</p>
       <div className="w-64"><Select value={filter} onValueChange={setFilter} options={FILTERS} /></div>
       {error && <ErrorBox message={error} onRetry={() => void load()} />}
       {loading ? <Spinner /> : shown.length ? (

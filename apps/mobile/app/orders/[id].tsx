@@ -84,7 +84,7 @@ export default function OrderDetail() {
         </View>
       ) : null}
 
-      <Text style={{ fontSize: 20, fontWeight: "800", color: C.text }}>Order {order.order_number}</Text>
+      <Text style={{ fontSize: 20, fontWeight: "800", color: C.text }}>Order #{order.order_number ?? String(order.id)}</Text>
       <View style={{ flexDirection: "row", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
         <View style={{ backgroundColor: C.lavender, borderRadius: 9999, paddingHorizontal: 12, paddingVertical: 6 }}>
           <Text style={{ fontWeight: "700", fontSize: 13, color: statusMeta.color }}>{statusMeta.label}</Text>
@@ -149,7 +149,7 @@ export default function OrderDetail() {
       <View style={[styles.card, { marginTop: 10 }]}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 4 }}>
           <Text style={{ color: C.textSecondary }}>Order number</Text>
-          <Text style={{ fontWeight: "600", color: C.text }}>{order.order_number}</Text>
+          <Text style={{ fontWeight: "600", color: C.text }}>#{order.order_number ?? String(order.id)}</Text>
         </View>
         <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 4 }}>
           <Text style={{ color: C.textSecondary }}>Placed</Text>
@@ -162,14 +162,25 @@ export default function OrderDetail() {
           <Text style={{ fontWeight: "600", color: C.text }}>{paymentMeta.label}</Text>
         </View>
         <View style={[styles.divider, { marginVertical: 8 }]} />
+        {(order.items ?? []).length > 0 ? (
+          <>
+            {(order.items ?? []).map((it, idx) => (
+              <View key={it.id ?? idx} style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: 3 }}>
+                <Text style={{ color: C.text, flex: 1 }}>
+                  {it.quantity} × {it.name ?? it.item_name ?? "Item"}
+                </Text>
+                <Text style={{ color: C.text, fontWeight: "600" }}>
+                  {inr(it.line_total_paise ?? it.unit_price_paise * it.quantity)}
+                </Text>
+              </View>
+            ))}
+            <View style={[styles.divider, { marginVertical: 8 }]} />
+          </>
+        ) : null}
         <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
           <Text style={{ fontWeight: "800", color: C.text, fontSize: 16 }}>Total</Text>
           <Text style={{ fontWeight: "800", color: C.text, fontSize: 16 }}>{inr(order.total_paise)}</Text>
         </View>
-        <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 6 }}>
-          Total is computed by the server, including GST. Itemised lines are not returned by the
-          order endpoint yet — see the contract note in the README.
-        </Text>
       </View>
 
       {canCancel ? (

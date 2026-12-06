@@ -122,6 +122,17 @@ export interface MenuItem {
   id: string; category_id?: string | null; name: string; description?: string | null;
   price_paise: number; is_veg: boolean; is_available: boolean;
   image_url?: string | null; prep_minutes?: number | null;
+  prep_time_minutes?: number | null;
+}
+export interface MenuCategory {
+  id: string | number;
+  name: string;
+  items: MenuItem[];
+}
+export interface RestaurantMenuResponse {
+  restaurant_id: string | number;
+  categories: MenuCategory[];
+  uncategorised: MenuItem[];
 }
 
 /** A restaurant with server-computed location fields (Milestone 4). */
@@ -146,12 +157,22 @@ export interface AlongRouteResponse {
   })[];
 }
 export interface PickupSlot { id: string; date: string; start_time: string; end_time: string; capacity: number; remaining: number }
-export interface OrderItem { menu_item_id: string; name: string; quantity: number; unit_price_paise: number; customisations?: Record<string, unknown> | null }
+export interface OrderItem {
+  id?: string | number;
+  menu_item_id: string | number;
+  name?: string;
+  item_name?: string;
+  quantity: number;
+  unit_price_paise: number;
+  line_total_paise?: number;
+  customisations?: Record<string, unknown> | null;
+}
 export interface Order {
-  id: string; order_number: string; restaurant_id: string; outlet_id?: string | null;
-  status: OrderStatus; payment_status: PaymentStatus;
+  id: string; order_number?: string; restaurant_id: string; outlet_id?: string | null;
+  status: OrderStatus; payment_status: PaymentStatus; payment_method?: string | null;
   subtotal_paise?: number; discount_paise?: number; coupon_code?: string | null;
-  total_paise: number; pickup_slot_id?: string | null; pickup_otp?: string | null;
+  gst_paise?: number; total_paise: number; pickup_slot_id?: string | null; pickup_otp?: string | null;
+  items?: OrderItem[];
   created_at: string;
 }
 export interface SubscriptionPlan {
@@ -242,19 +263,30 @@ export class ApiError extends Error {
   }
 }
 
-export interface ClientOptions { baseUrl?: string; getToken?: () => string | null }
+export interface ClientOptions { baseUrl?: string; getToken?: () => string | null; timeoutMs?: number }
 
 export function createClient(opts: ClientOptions = {}) {
   const baseUrl = (opts.baseUrl ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
   let token: string | null = null;
   const getToken = () => token ?? opts.getToken?.() ?? null;
 
+  async function fetchWithTimeout(url: string, init: RequestInit = {}): Promise<Response> {
+    if (!opts.timeoutMs || init.signal) return fetch(url, init);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function req<T>(path: string, init: RequestInit = {}, idempotencyKey?: string): Promise<T> {
     const headers: Record<string, string> = { "Content-Type": "application/json", ...(init.headers as Record<string, string>) };
     const t = getToken();
     if (t) headers.Authorization = `Bearer ${t}`;
     if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
-    const res = await fetch(`${baseUrl}/api/v1${path}`, { ...init, headers });
+    const res = await fetchWithTimeout(`${baseUrl}/api/v1${path}`, { ...init, headers });
     const body = await res.json().catch(() => null);
     if (!res.ok) throw new ApiError(res.status, body?.detail ?? body);
     return body as T;
@@ -264,7 +296,7 @@ export function createClient(opts: ClientOptions = {}) {
     const headers: Record<string, string> = {};
     const t = getToken();
     if (t) headers.Authorization = `Bearer ${t}`;
-    const res = await fetch(`${baseUrl}/api/v1${path}`, { headers });
+    const res = await fetchWithTimeout(`${baseUrl}/api/v1${path}`, { headers });
     if (!res.ok) throw new ApiError(res.status, await res.text().catch(() => "Invoice unavailable"));
     return res.text();
   }
@@ -292,7 +324,8 @@ export function createClient(opts: ClientOptions = {}) {
       req<AlongRouteResponse>(
         `/restaurants/along-route?origin_lat=${originLat}&origin_lng=${originLng}` +
         `&dest_lat=${destLat}&dest_lng=${destLng}&corridor_km=${corridorKm}`),
-    getRestaurant: (id: string) => req<Restaurant & { menu: MenuItem[] }>(`/restaurants/${id}`),
+    getRestaurant: (id: string) => req<Restaurant & { menu?: MenuItem[]; menu_items?: MenuItem[] }>(`/restaurants/${id}`),
+    getRestaurantMenu: (id: string) => req<RestaurantMenuResponse>(`/restaurants/${id}/menu`),
     listPickupSlots: (restaurantId: string, date: string) =>
       req<PickupSlot[]>(`/pickup/slots?restaurant_id=${restaurantId}&date=${date}`),
     createOrder: (payload: Record<string, unknown>, idempotencyKey: string) =>

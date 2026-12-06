@@ -25,7 +25,8 @@ export function RestaurantCard({
   const router = useRouter();
   const favourites = usePreferences((s) => s.favouriteRestaurantIds);
   const toggleFavourite = usePreferences((s) => s.toggleFavourite);
-  const isFav = favourites.includes(restaurant.id);
+  const restId = String(restaurant.id);
+  const isFav = favourites.includes(restId);
   const open = restaurant.is_open && restaurant.accepts_orders;
 
   return (
@@ -60,7 +61,7 @@ export function RestaurantCard({
             </Text>
           </View>
           <Pressable
-            onPress={() => toggleFavourite(restaurant.id)}
+            onPress={() => toggleFavourite(restId)}
             hitSlop={8}
             accessibilityLabel={isFav ? "Remove from favourites" : "Save to favourites"}
           >

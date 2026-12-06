@@ -38,17 +38,24 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [blocked, setBlocked] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
+    if (pathname === "/login") {
+      setUser(null);
+      setScope(null);
+      setBlocked(null);
+      return;
+    }
     const u = getStoredUser(); setUser(u);
-    if (!u) { router.replace("/login"); return; }
+    if (!u) { setScope(null); setBlocked(null); router.replace("/login"); return; }
     if (u.role === "shop_owner" || u.role === "customer") {
       setBlocked(u.role);
       return;
     }
+    setBlocked(null);
     authedApi().getMyScope().then(s => {
       setScope(s);
       if (s.role === "shop_owner" || s.role === "customer") setBlocked(s.role);
     }).catch(() => { /* fall back to the stored role; pages surface API errors themselves */ });
-  }, [router]);
+  }, [router, pathname]);
   if (pathname === "/login") return <>{children}</>;
   if (blocked) {
     const isOwner = blocked === "shop_owner";

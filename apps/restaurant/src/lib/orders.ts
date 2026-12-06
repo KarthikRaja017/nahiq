@@ -23,8 +23,8 @@ export function restaurantId(): string {
 }
 export function pickRestaurantId(list: { id: string; name: string }[]): string {
   const env = process.env.NEXT_PUBLIC_DEMO_RESTAURANT_ID;
-  if (env) return env;
+  if (env && (!list.length || list.some(r => String(r.id) === String(env)))) return env;
   const stored = typeof window !== "undefined" ? localStorage.getItem("nahiq_restaurant_id") : null;
-  if (stored) return stored;
+  if (stored && list.some(r => String(r.id) === String(stored))) return stored;
   return list[0]?.id ?? "";
 }

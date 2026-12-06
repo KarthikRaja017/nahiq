@@ -23,12 +23,11 @@ export default function LocationScreen() {
     const ok = await requestCurrentLocation();
     setBusy(false);
     if (ok) {
-      setLocation(null);
       router.replace("/(tabs)");
     } else {
       Alert.alert(
         "Location unavailable",
-        locError ?? "You can still pick your area manually below — no location is needed to browse.",
+        useLocation.getState().error ?? "You can still pick your area manually below — no location is needed to browse.",
       );
     }
   };

@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { v4 as uuidv4 } from "uuid";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -19,6 +18,21 @@ const schema = z.object({
   phone: z.string().regex(/^\+?[0-9]{10,13}$/, "Enter a valid phone number"),
 });
 type Form = z.infer<typeof schema>;
+
+function generateIdempotencyKey(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string; getRandomValues?: (a: Uint8Array) => Uint8Array } }).crypto;
+  if (c?.randomUUID) return c.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (c?.getRandomValues) {
+    c.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 function addDays(iso: string, n: number): string {
   const d = new Date(`${iso}T00:00:00`);
@@ -45,7 +59,7 @@ export default function Checkout() {
   const [placing, setPlacing] = useState(false);
   // One Idempotency-Key per checkout attempt; reused on retry so a double-tap
   // or a retry after a network blip cannot create a duplicate order.
-  const idempotencyKey = useRef(uuidv4());
+  const idempotencyKey = useRef(generateIdempotencyKey());
 
   // Any coupon code from the cart is re-validated server-side here so the
   // estimate matches what the server will apply at order time.
@@ -86,14 +100,14 @@ export default function Checkout() {
     try {
       const order = await api.createOrder(
         {
-          restaurant_id: restaurantId,
-          pickup_slot_id: slot.id,
+          restaurant_id: Number(restaurantId),
+          pickup_slot_id: Number(slot.id),
           payment_method: payment,
           customer_name: values.name,
           customer_phone: values.phone,
           ...(coupon ? { coupon_code: coupon } : {}),
           items: items.map((i) => ({
-            menu_item_id: i.menuItemId,
+            menu_item_id: Number(i.menuItemId),
             name: i.name,
             quantity: i.quantity,
             unit_price_paise: i.unitPricePaise,
@@ -104,7 +118,7 @@ export default function Checkout() {
       );
       clearCart();
       await queryClient.invalidateQueries({ queryKey: ["orders"] });
-      router.replace({ pathname: "/orders/[id]", params: { id: order.id, fresh: "1" } });
+      router.replace({ pathname: "/orders/[id]", params: { id: String(order.id), fresh: "1" } });
     } catch (err) {
       setError(errorMessage(err));
     } finally {

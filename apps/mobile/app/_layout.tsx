@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import * as SplashScreen from "expo-splash-screen";
+import { isNetworkError } from "../src/lib/api";
 import { useAuth } from "../src/store/auth";
 import { useLocation } from "../src/store/location";
 
@@ -13,7 +14,7 @@ void SplashScreen.preventAutoHideAsync();
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 1,
+      retry: (failureCount, err) => failureCount < 1 && !isNetworkError(err),
       staleTime: 30_000,
     },
   },

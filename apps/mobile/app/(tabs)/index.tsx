@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { FlatList, Image, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { ChevronRight, Clock, MapPin, Search } from "lucide-react-native";
+import { ChevronDown, ChevronRight, Clock, MapPin, Search } from "lucide-react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, errorMessage } from "../../src/lib/api";
 import { useAuth } from "../../src/store/auth";
 import { useLocation, DEFAULT_NEARBY_RADIUS_KM, NEARBY_RADII } from "../../src/store/location";
@@ -14,6 +15,7 @@ const CUISINES = ["South Indian", "North Indian", "Chinese", "Biryani", "Contine
 
 export default function Home() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const location = useAuth((s) => s.location);
   const user = useAuth((s) => s.user);
   const favourites = usePreferences((s) => s.favouriteRestaurantIds);
@@ -24,8 +26,17 @@ export default function Home() {
   // with server-computed distance (km) and travel time (ETA minutes).
   const geoCoords = useLocation((s) => s.coords);
   const geoLabel = useLocation((s) => s.label);
+  const geoStatus = useLocation((s) => s.status);
+  const geoHydrated = useLocation((s) => s.hydrated);
+  const geoError = useLocation((s) => s.error);
   const requestCurrentLocation = useLocation((s) => s.requestCurrentLocation);
   const [radius, setRadius] = useState<number>(DEFAULT_NEARBY_RADIUS_KM);
+
+  useEffect(() => {
+    if (geoHydrated && geoCoords === null && geoStatus === "idle") {
+      void requestCurrentLocation();
+    }
+  }, [geoHydrated, geoCoords, geoStatus, requestCurrentLocation]);
   const nearbyQuery = useQuery({
     queryKey: ["nearby", geoCoords?.latitude, geoCoords?.longitude, radius],
     queryFn: () =>
@@ -46,13 +57,13 @@ export default function Home() {
   const restaurants = query.data ?? [];
   const openRestaurants = useMemo(() => restaurants.filter((r) => r.is_open && r.accepts_orders), [restaurants]);
   const favouriteRestaurants = useMemo(
-    () => restaurants.filter((r) => favourites.includes(r.id)),
+    () => restaurants.filter((r) => favourites.includes(String(r.id))),
     [restaurants, favourites],
   );
   const recentlyViewedRestaurants = useMemo(
     () =>
       recentlyViewed
-        .map((id) => restaurants.find((r) => r.id === id))
+        .map((id) => restaurants.find((r) => String(r.id) === String(id)))
         .filter((r): r is NonNullable<typeof r> => Boolean(r)),
     [restaurants, recentlyViewed],
   );
@@ -62,30 +73,92 @@ export default function Home() {
       style={{ flex: 1, backgroundColor: "#FFFFFF" }}
       refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} />}
     >
-      <View style={{ backgroundColor: C.primaryPurple, paddingHorizontal: 16, paddingTop: 56, paddingBottom: 20 }}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Image source={require("../../assets/nahiq-logo.png")} style={{ width: 110, height: 37 }} resizeMode="contain" />
-          <Pressable onPress={() => router.push("/(auth)/location")}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <MapPin size={15} color="#FFFFFF" />
-              <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 13 }}>
-                {location.area ?? location.city}
-              </Text>
-            </View>
+      <View style={{ backgroundColor: "#FFFFFF", paddingHorizontal: 16, paddingTop: Math.max(insets.top, 16) + 8, paddingBottom: 12 }}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+          <Image source={require("../../assets/nahiq-logo.png")} style={{ width: 118, height: 38 }} resizeMode="contain" />
+          <Pressable
+            onPress={() => router.push("/(auth)/location")}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              backgroundColor: C.lavender,
+              borderWidth: 1,
+              borderColor: C.border,
+              borderRadius: 9999,
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+              maxWidth: 185,
+              opacity: pressed ? 0.8 : 1,
+            })}
+          >
+            <MapPin size={14} color={C.orange} />
+            <Text style={{ color: C.primaryPurple, fontWeight: "700", fontSize: 13 }} numberOfLines={1}>
+              {geoLabel ?? location.area ?? location.city}
+            </Text>
+            <ChevronDown size={14} color={C.primaryPurple} />
           </Pressable>
         </View>
-        <Text style={{ color: "#FFFFFF", fontSize: 22, fontWeight: "800", marginTop: 18 }}>
-          {user?.full_name ? `Hi, ${user.full_name.split(" ")[0]}` : "Skip the Queue."}
+      </View>
+
+      <View
+        style={{
+          marginHorizontal: 16,
+          borderRadius: 24,
+          backgroundColor: C.primaryPurple,
+          padding: 18,
+          overflow: "hidden",
+        }}
+      >
+        <View
+          style={{
+            position: "absolute",
+            right: -28,
+            top: -28,
+            width: 120,
+            height: 120,
+            borderRadius: 60,
+            backgroundColor: C.royalPurple,
+            opacity: 0.55,
+          }}
+        />
+        <View
+          style={{
+            alignSelf: "flex-start",
+            backgroundColor: "rgba(255, 106, 0, 0.18)",
+            borderRadius: 9999,
+            paddingHorizontal: 10,
+            paddingVertical: 4,
+          }}
+        >
+          <Text style={{ color: "#FFB380", fontSize: 11, fontWeight: "700", letterSpacing: 0.6 }}>
+            SKIP THE QUEUE
+          </Text>
+        </View>
+        <Text style={{ color: "#FFFFFF", fontSize: 23, fontWeight: "800", marginTop: 10 }}>
+          {user?.full_name ? `Hi, ${user.full_name.split(" ")[0]}` : "Order ahead & go."}
         </Text>
-        <Text style={{ color: "#E9DFFF", fontSize: 14, marginTop: 4 }}>
-          Order ahead and pick up without waiting.
+        <Text style={{ color: "#E9DFFF", fontSize: 13.5, marginTop: 4 }}>
+          Fresh pickup ready when you arrive — zero waiting.
         </Text>
         <Pressable
           onPress={() => router.push("/(tabs)/search")}
-          style={{ backgroundColor: "#FFFFFF", borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, flexDirection: "row", alignItems: "center", gap: 8, marginTop: 16 }}
+          style={({ pressed }) => ({
+            backgroundColor: "#FFFFFF",
+            borderRadius: 14,
+            paddingHorizontal: 14,
+            paddingVertical: 12,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            marginTop: 16,
+            opacity: pressed ? 0.92 : 1,
+          })}
         >
-          <Search size={18} color={C.textSecondary} />
-          <Text style={{ color: C.textSecondary, fontSize: 14 }}>Search restaurants or dishes…</Text>
+          <Search size={18} color={C.primaryPurple} />
+          <Text style={{ color: C.textSecondary, fontSize: 14, fontWeight: "500" }}>
+            Search restaurants or dishes…
+          </Text>
         </Pressable>
       </View>
 
@@ -168,10 +241,10 @@ export default function Home() {
             style={{ backgroundColor: C.lavender, borderRadius: 16, padding: 14, marginBottom: 8 }}
           >
             <Text style={{ fontWeight: "700", color: C.primaryPurple }}>
-              Share your location to see restaurants near you
+              {geoStatus === "locating" ? "Getting your phone location…" : "Share your location to see restaurants near you"}
             </Text>
-            <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 2 }}>
-              Tap here to use GPS, or pick your area from the location screen. Distances and travel times appear on each card.
+            <Text style={{ fontSize: 12, color: geoError ? C.danger : C.textSecondary, marginTop: 2 }}>
+              {geoError ?? "Tap here to use GPS, or pick your area from the location screen. Distances and travel times appear on each card."}
             </Text>
           </Pressable>
         )}

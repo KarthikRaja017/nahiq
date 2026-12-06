@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 import { useCallback, useEffect, useState } from "react";
 import { authedApi, errMsg, type Invoice, type Subscription, type SubscriptionPlan } from "@/lib/api";
 import { inr } from "@/lib/format";
-import { restaurantId } from "@/lib/orders";
+import { pickRestaurantId } from "@/lib/orders";
 import { Button, Card, Empty, ErrorBox, Select, Spinner } from "@/components/ui";
 
 function fmtDate(iso?: string | null) {
@@ -56,7 +56,7 @@ export default function SubscriptionPage() {
     authedApi().getMyScope().then((sr) => {
       const mine = (sr.my_restaurants ?? []).map((r) => ({ id: String(r.id), name: r.name }));
       setRestaurants(mine);
-      const id = restaurantId() || mine[0]?.id || "";
+      const id = pickRestaurantId(mine);
       setRid(id);
       if (id) void load(id);
       else setLoading(false);
