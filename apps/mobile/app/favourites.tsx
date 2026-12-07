@@ -8,6 +8,7 @@ import { usePreferences } from "../src/store/preferences";
 import { RestaurantCard } from "../src/components/RestaurantCard";
 import { C, EmptyState, ErrorView, LoadingView } from "../src/components/ui";
 import { inr } from "../src/lib/format";
+import { dishPhoto } from "../src/lib/foodImages";
 
 export default function Favourites() {
   const router = useRouter();
@@ -71,13 +72,7 @@ export default function Favourites() {
             ) : (
               favItems.map((f) => (
                 <View key={f.menu_item_id} style={{ flexDirection: "row", gap: 12, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 12, marginBottom: 10, alignItems: "center" }}>
-                  {f.image_url ? (
-                    <Image source={{ uri: f.image_url }} style={{ width: 56, height: 56, borderRadius: 12 }} resizeMode="cover" />
-                  ) : (
-                    <View style={{ width: 56, height: 56, borderRadius: 12, backgroundColor: C.lavender, alignItems: "center", justifyContent: "center" }}>
-                      <Text style={{ fontSize: 20, fontWeight: "800", color: C.royalPurple }}>{f.name.slice(0, 1)}</Text>
-                    </View>
-                  )}
+                  <Image source={{ uri: dishPhoto(f.name, f.image_url) }} style={{ width: 60, height: 60, borderRadius: 12 }} resizeMode="cover" />
                   <Pressable style={{ flex: 1 }} onPress={() => router.push(`/restaurant/${f.restaurant_id}`)}>
                     <Text style={{ fontSize: 15, fontWeight: "700", color: C.text }} numberOfLines={1}>{f.name}</Text>
                     <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 2 }} numberOfLines={1}>{f.restaurant_name ?? ""}</Text>

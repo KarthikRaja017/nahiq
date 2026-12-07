@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.deps import can_access_restaurant, get_current_user
+from app.core.deps import SUPER_ADMIN, can_access_restaurant, get_current_user
 from app.models import User
 from app.schemas import UploadSignIn
 
@@ -25,10 +25,21 @@ router = APIRouter(prefix="/uploads", tags=["uploads"])
 MAX_BYTES = 5 * 1024 * 1024
 IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 PDF_TYPE = "application/pdf"
-KIND_DIRS = {"menu": "menu", "logo": "logo", "cover": "cover", "fssai": "docs",
-             "gallery": "gallery", "product": "menu", "variant": "menu",
-             "addon": "menu", "banner": "banners", "offer": "offers",
-             "cuisine": "cuisines", "zone": "zones"}
+KIND_DIRS = {
+    "menu": "menu",
+    "category": "categories",
+    "logo": "logo",
+    "cover": "cover",
+    "fssai": "docs",
+    "gallery": "gallery",
+    "product": "menu",
+    "variant": "menu",
+    "addon": "menu",
+    "banner": "banners",
+    "offer": "offers",
+    "cuisine": "cuisines",
+    "zone": "zones",
+}
 
 
 def _clean_filename(filename: str) -> str:
@@ -36,13 +47,55 @@ def _clean_filename(filename: str) -> str:
                    if c.isalnum() or c in ("-", "_", "."))[:80] or "file"
 
 
+def _ensure_public_bucket(base_url: str, service_key: str, bucket: str) -> None:
+    """Idempotently create the public Supabase Storage bucket on first upload."""
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+    }
+    try:
+        chk = httpx.get(f"{base_url}/storage/v1/bucket/{bucket}", headers=headers, timeout=10.0)
+        if chk.status_code == 200:
+            return
+        httpx.post(
+            f"{base_url}/storage/v1/bucket",
+            headers=headers,
+            json={
+                "id": bucket,
+                "name": bucket,
+                "public": True,
+                "file_size_limit": MAX_BYTES,
+                "allowed_mime_types": [*IMAGE_TYPES.keys(), PDF_TYPE],
+            },
+            timeout=10.0,
+        )
+    except httpx.HTTPError:
+        pass
+
+
+@router.get("/status")
+def upload_status(user: User = Depends(get_current_user)):
+    """Report whether Supabase Storage bucket uploads are configured (no secrets leaked)."""
+    base_url = (settings.SUPABASE_URL or "").rstrip("/")
+    configured = bool(base_url and settings.SUPABASE_SERVICE_ROLE_KEY)
+    return {
+        "configured": configured,
+        "bucket": settings.SUPABASE_STORAGE_BUCKET,
+        "supabase_url_set": bool(base_url),
+        "service_key_set": bool(settings.SUPABASE_SERVICE_ROLE_KEY),
+    }
+
+
 @router.post("/sign")
 def sign_upload(data: UploadSignIn, user: User = Depends(get_current_user),
                 db: Session = Depends(get_db)):
-    # Scope: the restaurant's owner/staff, a mapped KAM, the City Manager
-    # of its city, or Super Admin — the same scope as other restaurant
-    # writes. Customers get 403.
-    if not can_access_restaurant(db, user, data.restaurant_id):
+    # restaurant_id == 0 is reserved for platform-wide assets (banners, cuisines, zones)
+    # uploaded by a Super Admin.
+    if data.restaurant_id == 0:
+        if user.role != SUPER_ADMIN:
+            raise HTTPException(status_code=403, detail="Only a Super Admin can upload platform assets")
+    elif not can_access_restaurant(db, user, data.restaurant_id):
         raise HTTPException(status_code=403, detail="Not allowed to upload for this restaurant")
     if data.size_bytes > MAX_BYTES:
         raise HTTPException(status_code=400, detail="File is too large — maximum 5 MB")
@@ -57,7 +110,9 @@ def sign_upload(data: UploadSignIn, user: User = Depends(get_current_user),
         raise HTTPException(
             status_code=400,
             detail="Only JPEG, PNG or WebP images are accepted (PDF only for FSSAI certificates)")
-    if data.kind == "fssai":
+    if data.restaurant_id == 0:
+        path = f"platform/{KIND_DIRS[data.kind]}/{uuid.uuid4().hex}.{ext}"
+    elif data.kind == "fssai":
         path = f"restaurants/{data.restaurant_id}/docs/fssai-{uuid.uuid4().hex}.{ext}"
     else:
         path = (f"restaurants/{data.restaurant_id}/{KIND_DIRS[data.kind]}/"
@@ -67,6 +122,7 @@ def sign_upload(data: UploadSignIn, user: User = Depends(get_current_user),
     service_key = settings.SUPABASE_SERVICE_ROLE_KEY
     if not base_url or not service_key:
         raise HTTPException(status_code=503, detail="storage not configured")
+    _ensure_public_bucket(base_url, service_key, bucket)
     # Supabase Storage signed-upload API (service key, server-side only).
     try:
         resp = httpx.post(

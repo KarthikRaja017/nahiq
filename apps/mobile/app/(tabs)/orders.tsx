@@ -2,16 +2,18 @@ import React from "react";
 import { FlatList, Image, Pressable, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { orderStatusMeta } from "@nahiq/design-system";
 import { api, errorMessage } from "../../src/lib/api";
 import { isLoggedInNow } from "../../src/store/auth";
-import { C, EmptyState, ErrorView, LoadingView, PrimaryButton } from "../../src/components/ui";
+import { C, EmptyState, ErrorView, LoadingView, PrimaryButton, cardShadow, styles } from "../../src/components/ui";
 import { inr, timeAgo } from "../../src/lib/format";
 
 const ACTIVE = new Set(["PENDING_ACCEPTANCE", "ACCEPTED", "PREPARING", "READY"]);
 
 export default function OrdersScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const loggedIn = isLoggedInNow();
   const query = useQuery({
     queryKey: ["orders", "mine"],
@@ -21,7 +23,7 @@ export default function OrdersScreen() {
 
   if (!loggedIn) {
     return (
-      <View style={{ flex: 1, backgroundColor: "#FFFFFF" }}>
+      <View style={styles.screen}>
         <EmptyState
           title="Log in to see your orders"
           body="Your active orders and order history live here once you log in."
@@ -43,48 +45,97 @@ export default function OrdersScreen() {
       <Pressable
         key={o.id}
         onPress={() => router.push(`/orders/${o.id}`)}
-        style={{ borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 14, marginBottom: 12, backgroundColor: "#FFFFFF" }}
+        style={({ pressed }) => ({
+          borderWidth: 1,
+          borderColor: C.border,
+          borderRadius: 18,
+          padding: 15,
+          marginBottom: 12,
+          backgroundColor: "#FFFFFF",
+          transform: [{ scale: pressed ? 0.985 : 1 }],
+          ...cardShadow,
+        })}
       >
-        <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-          <Text style={{ fontWeight: "700", color: C.text, fontSize: 15 }}>Order #{o.order_number ?? String(o.id)}</Text>
-          <Text style={{ fontWeight: "700", color: meta.color, fontSize: 13 }}>{meta.label}</Text>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+          <Text style={{ fontWeight: "800", color: C.text, fontSize: 15.5 }}>
+            Order #{o.order_number ?? String(o.id)}
+          </Text>
+          <View
+            style={{
+              backgroundColor: `${meta.color}18`,
+              borderRadius: 9999,
+              paddingHorizontal: 10,
+              paddingVertical: 4,
+            }}
+          >
+            <Text style={{ fontWeight: "700", color: meta.color, fontSize: 11.5 }}>{meta.label}</Text>
+          </View>
         </View>
-        <Text style={{ color: C.textSecondary, fontSize: 13, marginTop: 4 }}>{timeAgo(o.created_at)}</Text>
+        <Text style={{ color: C.textSecondary, fontSize: 12.5, marginTop: 4 }}>{timeAgo(o.created_at)}</Text>
+
         {thumbs.length > 0 ? (
           <View style={{ flexDirection: "row", gap: 6, marginTop: 10 }}>
             {thumbs.map((it) => (
-              <Image key={String(it.menu_item_id ?? it.name)} source={{ uri: it.image_url! }} style={{ width: 44, height: 44, borderRadius: 10 }} />
+              <Image key={String(it.menu_item_id ?? it.name)} source={{ uri: it.image_url! }} style={{ width: 46, height: 46, borderRadius: 12 }} />
             ))}
             {(o.items ?? []).length > thumbs.length ? (
-              <View style={{ width: 44, height: 44, borderRadius: 10, backgroundColor: "#F3E8FF", alignItems: "center", justifyContent: "center" }}>
+              <View style={{ width: 46, height: 46, borderRadius: 12, backgroundColor: C.lavender, alignItems: "center", justifyContent: "center" }}>
                 <Text style={{ fontSize: 12, fontWeight: "800", color: C.primaryPurple }}>+{(o.items ?? []).length - thumbs.length}</Text>
               </View>
             ) : null}
           </View>
         ) : null}
+
         {(o.items ?? []).length > 0 ? (
-          <Text style={{ fontSize: 13, color: C.text, marginTop: 8 }} numberOfLines={1}>
+          <Text style={{ fontSize: 13.5, color: C.text, fontWeight: "600", marginTop: 10 }} numberOfLines={1}>
             {(o.items ?? []).map((it) => `${it.quantity} × ${it.name ?? it.item_name}`).join(" · ")}
           </Text>
         ) : null}
-        <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 8 }}>
-          <Text style={{ fontSize: 13, color: C.textSecondary }}>Total</Text>
-          <Text style={{ fontWeight: "700", color: C.text }}>{inr(o.total_paise)}</Text>
+
+        <View
+          style={{
+            flexDirection: "row",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginTop: 12,
+            paddingTop: 10,
+            borderTopWidth: 1,
+            borderTopColor: C.border,
+          }}
+        >
+          <Text style={{ fontSize: 12.5, fontWeight: "600", color: C.textSecondary }}>Order total</Text>
+          <Text style={{ fontWeight: "800", fontSize: 15, color: C.text }}>{inr(o.total_paise)}</Text>
         </View>
+
         {o.pickup_otp ? (
-          <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 4 }}>
-            Pickup OTP: <Text style={{ fontWeight: "800", color: C.text }}>{o.pickup_otp}</Text>
-          </Text>
+          <View
+            style={{
+              marginTop: 10,
+              backgroundColor: C.lavender,
+              borderRadius: 12,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              flexDirection: "row",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <Text style={{ fontSize: 12.5, fontWeight: "700", color: C.primaryPurple }}>Pickup OTP</Text>
+            <Text style={{ fontSize: 15, fontWeight: "800", color: C.primaryPurple, letterSpacing: 1.5 }}>{o.pickup_otp}</Text>
+          </View>
         ) : null}
       </Pressable>
     );
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: "#FFFFFF", paddingTop: 56 }}>
-      <Text style={{ fontSize: 22, fontWeight: "800", color: C.text, paddingHorizontal: 16, marginBottom: 12 }}>
-        Your orders
-      </Text>
+    <View style={[styles.screen, { paddingTop: Math.max(insets.top, 16) + 10 }]}>
+      <View style={{ paddingHorizontal: 16, marginBottom: 14 }}>
+        <Text style={styles.title}>Your orders</Text>
+        <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 2 }}>
+          Track live kitchen status & pickup codes
+        </Text>
+      </View>
       {query.isPending ? (
         <LoadingView />
       ) : query.isError ? (
@@ -103,14 +154,16 @@ export default function OrdersScreen() {
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
           ListHeaderComponent={
             active.length > 0 ? (
-              <Text style={{ fontSize: 15, fontWeight: "700", color: C.text, marginBottom: 10 }}>Active</Text>
+              <Text style={{ fontSize: 13, fontWeight: "800", textTransform: "uppercase", letterSpacing: 0.6, color: C.primaryPurple, marginBottom: 10 }}>
+                Active ({active.length})
+              </Text>
             ) : undefined
           }
           renderItem={({ item, index }) => (
             <>
               {index === active.length && history.length > 0 ? (
-                <Text style={{ fontSize: 15, fontWeight: "700", color: C.text, marginBottom: 10, marginTop: 8 }}>
-                  History
+                <Text style={{ fontSize: 13, fontWeight: "800", textTransform: "uppercase", letterSpacing: 0.6, color: C.textSecondary, marginBottom: 10, marginTop: 10 }}>
+                  Past orders
                 </Text>
               ) : null}
               {renderOrder(item)}
@@ -118,7 +171,7 @@ export default function OrdersScreen() {
           )}
         />
       )}
-      <View style={{ padding: 16 }}>
+      <View style={{ paddingHorizontal: 16, paddingBottom: 14 }}>
         <PrimaryButton label="Browse restaurants" onPress={() => router.push("/(tabs)")} variant="outline" />
       </View>
     </View>

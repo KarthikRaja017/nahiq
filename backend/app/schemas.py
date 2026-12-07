@@ -178,9 +178,32 @@ class MenuItemUpdate(BaseModel):
     category_id: Optional[int] = None
 
 
+class MenuCategoryCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    description: Optional[str] = None
+    image_url: Optional[str] = None
+    sort_order: int = 0
+
+
+class MenuCategoryUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    description: Optional[str] = None
+    image_url: Optional[str] = None
+    sort_order: Optional[int] = None
+    is_active: Optional[bool] = None
+
+
+class RestaurantUpdate(BaseModel):
+    description: Optional[str] = None
+    cuisine_type: Optional[str] = None
+    image_url: Optional[str] = None
+    avg_prep_time_minutes: Optional[int] = Field(default=None, ge=1, le=240)
+    is_veg: Optional[bool] = None
+
+
 class UploadSignIn(BaseModel):
     restaurant_id: int
-    kind: str  # menu|logo|cover|fssai|gallery|product|variant|addon|banner|offer|cuisine|zone
+    kind: str  # menu|category|logo|cover|fssai|gallery|product|variant|addon|banner|offer|cuisine|zone
     filename: str
     content_type: str
     size_bytes: int = Field(gt=0)
@@ -188,9 +211,9 @@ class UploadSignIn(BaseModel):
     @field_validator("kind")
     @classmethod
     def _kind(cls, v):
-        if v not in {"menu", "logo", "cover", "fssai", "gallery", "product",
+        if v not in {"menu", "category", "logo", "cover", "fssai", "gallery", "product",
                      "variant", "addon", "banner", "offer", "cuisine", "zone"}:
-            raise ValueError("kind must be menu, logo, cover, fssai, gallery, product, variant, addon, banner, offer, cuisine or zone")
+            raise ValueError("kind must be menu, category, logo, cover, fssai, gallery, product, variant, addon, banner, offer, cuisine or zone")
         return v
 
 

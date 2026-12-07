@@ -14,7 +14,24 @@ export default function TabsLayout() {
         headerShown: false,
         tabBarActiveTintColor: C.primaryPurple,
         tabBarInactiveTintColor: C.textSecondary,
-        tabBarStyle: { borderTopColor: C.border },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: "700",
+          marginBottom: 4,
+        },
+        tabBarStyle: {
+          backgroundColor: "#FFFFFF",
+          borderTopColor: C.border,
+          borderTopWidth: 1,
+          height: 64,
+          paddingTop: 6,
+        },
+        tabBarBadgeStyle: {
+          backgroundColor: C.orange,
+          color: "#FFFFFF",
+          fontSize: 10,
+          fontWeight: "800",
+        },
       }}
     >
       <Tabs.Screen
@@ -53,8 +70,6 @@ export default function TabsLayout() {
           tabBarIcon: ({ color, size }) => <User size={size} color={String(color ?? C.primaryPurple)} />,
         }}
       />
-      {/* Kept as screens, hidden from the tab bar: the tab bar is exactly
-          five items (Home, Explore, Cart, Orders, Account). */}
       <Tabs.Screen name="search" options={{ href: null }} />
       <Tabs.Screen name="map" options={{ href: null }} />
     </Tabs>

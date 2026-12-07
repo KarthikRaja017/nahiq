@@ -17,14 +17,14 @@ customer discovery foundations) are built, plus the role model below. See
 
 ## The six surfaces (roles)
 
-| # | Who | Surface | Scope |
-|---|---|---|---|
-| 1 | Super Admin — the developer only | `apps/admin` | Everything, platform-wide. Only role that creates City Managers, KAMs and platform settings. |
-| 2 | Manager (City Manager) | `apps/admin` | All accounts in **one city** only. |
-| 3 | Key Accounts Manager (KAM) | `apps/admin` | Only the restaurants **mapped to them**; onboards restaurants; sees analytics for mapped restaurants. |
-| 4 | Shop Owner | `apps/restaurant` | Only **their own** restaurant(s). |
-| 5 | Customer | `apps/mobile` | Orders from their login. |
-| 6 | Everyone (public) | `apps/web` | Marketing website — no login, no roles. |
+| #   | Who                              | Surface           | Scope                                                                                                 |
+| --- | -------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------- |
+| 1   | Super Admin — the developer only | `apps/admin`      | Everything, platform-wide. Only role that creates City Managers, KAMs and platform settings.          |
+| 2   | Manager (City Manager)           | `apps/admin`      | All accounts in **one city** only.                                                                    |
+| 3   | Key Accounts Manager (KAM)       | `apps/admin`      | Only the restaurants **mapped to them**; onboards restaurants; sees analytics for mapped restaurants. |
+| 4   | Shop Owner                       | `apps/restaurant` | Only **their own** restaurant(s).                                                                     |
+| 5   | Customer                         | `apps/mobile`     | Orders from their login.                                                                              |
+| 6   | Everyone (public)                | `apps/web`        | Marketing website — no login, no roles.                                                               |
 
 Scope is enforced **server-side** (backend) on every endpoint — the apps only
 reflect it. A KAM gets `403` on an unmapped restaurant, a City Manager gets
@@ -47,13 +47,13 @@ nahiq-platform/
 └── docs/            # PRD, architecture, API, milestones
 ```
 
-| Service | How to start | URL |
-|---|---|---|
-| Backend API | `uvicorn app.main:app --port 8000` (in `backend/`) | http://localhost:8000 — docs at `/docs` |
-| Marketing site | `npm run dev` (in `apps/web`) | http://localhost:3000 |
-| Restaurant portal | `npm run dev` (in `apps/restaurant`) | http://localhost:3001 |
-| Admin app | `npm run dev` (in `apps/admin`) | http://localhost:3002 |
-| Mobile app | `npx expo start` (in `apps/mobile`) | Expo Go on your phone / emulator |
+| Service           | How to start                                       | URL                                     |
+| ----------------- | -------------------------------------------------- | --------------------------------------- |
+| Backend API       | `uvicorn app.main:app --port 8000` (in `backend/`) | http://localhost:8000 — docs at `/docs` |
+| Marketing site    | `npm run dev` (in `apps/web`)                      | http://localhost:3000                   |
+| Restaurant portal | `npm run dev` (in `apps/restaurant`)               | http://localhost:3001                   |
+| Admin app         | `npm run dev` (in `apps/admin`)                    | http://localhost:3002                   |
+| Mobile app        | `npx expo start` (in `apps/mobile`)                | Expo Go on your phone / emulator        |
 
 ---
 
@@ -64,13 +64,13 @@ brackets where a command differs.
 
 ## Step 0 — Prerequisites (install once)
 
-| Tool | Version | Check it | Get it |
-|---|---|---|---|
-| Node.js (includes npm) | 22 or newer | `node -v` | https://nodejs.org — LTS |
-| Python | 3.12 | `python --version` | https://www.python.org — tick "Add Python to PATH" during install |
-| Git | any recent | `git --version` | https://git-scm.com/download/win |
-| (Optional) psql | any recent | `psql --version` | Only needed if you run migrations from the command line — otherwise use the Supabase SQL Editor (Step 2, Option A). PostgreSQL installer: https://www.postgresql.org/download/windows/ |
-| (Optional) Expo Go app | latest | — | App Store / Play Store on your phone, for the mobile app |
+| Tool                   | Version     | Check it           | Get it                                                                                                                                                                                 |
+| ---------------------- | ----------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Node.js (includes npm) | 22 or newer | `node -v`          | https://nodejs.org — LTS                                                                                                                                                               |
+| Python                 | 3.12        | `python --version` | https://www.python.org — tick "Add Python to PATH" during install                                                                                                                      |
+| Git                    | any recent  | `git --version`    | https://git-scm.com/download/win                                                                                                                                                       |
+| (Optional) psql        | any recent  | `psql --version`   | Only needed if you run migrations from the command line — otherwise use the Supabase SQL Editor (Step 2, Option A). PostgreSQL installer: https://www.postgresql.org/download/windows/ |
+| (Optional) Expo Go app | latest      | —                  | App Store / Play Store on your phone, for the mobile app                                                                                                                               |
 
 > On Windows, use **PowerShell** (not Command Prompt). If a command says
 > "not recognized", close PowerShell, reopen it, and try again — the
@@ -141,9 +141,10 @@ Make a secret (PowerShell — copy the output into `JWT_SECRET`):
 ## Step 3 — Run the migrations and seed (Supabase, once, in this order)
 
 **Option A — Supabase SQL Editor (easiest, no psql needed):**
+
 1. Open your Supabase project → **SQL Editor** → **New query**.
 2. Copy-paste and run, one file at a time, in this exact order:
-   `db/migrations/001_init.sql` → `002_pickup.sql` → `003_roles.sql` → `004_compliance_and_billing.sql` → `005_geo.sql` → `006_pricing_billing.sql` → `007_terms.sql` → `008_phase4.sql` → `009_otp.sql` → `010_customisation.sql` → `011_zones_capacity.sql` → `012_offers_images.sql` → `db/seed.sql`
+   `db/migrations/001_init.sql` → `002_pickup.sql` → `003_roles.sql` → `004_compliance_and_billing.sql` → `005_geo.sql` → `006_pricing_billing.sql` → `007_terms.sql` → `008_phase4.sql` → `009_otp.sql` → `db/seed.sql`
    (the seed file is optional demo data — skip it on a real deployment).
    `005_geo.sql` adds the location indexes and backfills real Chennai
    coordinates for the demo restaurants (run it before the seed on a fresh
@@ -163,10 +164,6 @@ psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\005_geo.sql
 psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\006_pricing_billing.sql
 psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\007_terms.sql
 psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\008_phase4.sql
-psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\009_otp.sql
-psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\010_customisation.sql
-psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\011_zones_capacity.sql
-psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\migrations\012_offers_images.sql
 psql $env:SUPABASE_DB_URL -v ON_ERROR_STOP=1 -f db\seed.sql
 # [macOS/Linux: same commands with db/migrations/001_init.sql (forward slashes)]
 ```
@@ -249,26 +246,28 @@ npx expo start
 
 Then scan the QR code with the **Expo Go** app on your phone. Two things
 beginners always hit:
+
 - **Your phone and laptop must be on the same Wi-Fi.**
 - `EXPO_PUBLIC_API_URL=http://localhost:8000` works only in an emulator on
   the same machine. On a real phone, set it to your laptop's LAN IP instead,
   e.g. `EXPO_PUBLIC_API_URL=http://192.168.1.5:8000` (find your IP with
   `ipconfig` in PowerShell → "IPv4 Address"). The backend must be running
   for the app to load restaurants.
+  uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 ## Step 6 — Log in (demo accounts, password `demo1234` for all)
 
 Seeded by Step 3 (demo only — change or delete these before any real use):
 
-| Role | Email | Use it in | Sees |
-|---|---|---|---|
-| Super Admin (developer) | `dev@nahiq.demo` | Admin app `:3002` | Everything |
-| City Manager (Chennai) | `manager.chennai@nahiq.demo` | Admin app `:3002` | Chennai restaurants/orders only |
-| Key Accounts Manager | `kam.chennai@nahiq.demo` | Admin app `:3002` | Annam Veg + Buhari Biryani only |
-| Shop Owner | `owner@nahiq.demo` | Restaurant portal `:3001` | Annam Veg + Buhari Biryani |
-| Shop Owner | `owner.dosa@nahiq.demo` | Restaurant portal `:3001` | Dosa Junction |
-| Shop Owner | `owner.anbu@nahiq.demo` | Restaurant portal `:3001` | Anbu Tiffin Centre (Coimbatore) |
-| Customer | `customer@nahiq.demo` | Mobile app | Order as a customer |
+| Role                    | Email                        | Use it in                 | Sees                            |
+| ----------------------- | ---------------------------- | ------------------------- | ------------------------------- |
+| Super Admin (developer) | `dev@nahiq.demo`             | Admin app `:3002`         | Everything                      |
+| City Manager (Chennai)  | `manager.chennai@nahiq.demo` | Admin app `:3002`         | Chennai restaurants/orders only |
+| Key Accounts Manager    | `kam.chennai@nahiq.demo`     | Admin app `:3002`         | Annam Veg + Buhari Biryani only |
+| Shop Owner              | `owner@nahiq.demo`           | Restaurant portal `:3001` | Annam Veg + Buhari Biryani      |
+| Shop Owner              | `owner.dosa@nahiq.demo`      | Restaurant portal `:3001` | Dosa Junction                   |
+| Shop Owner              | `owner.anbu@nahiq.demo`      | Restaurant portal `:3001` | Anbu Tiffin Centre (Coimbatore) |
+| Customer                | `customer@nahiq.demo`        | Mobile app                | Order as a customer             |
 
 Try the scope check yourself: log in to the admin app as the KAM and open
 Dosa Junction — you should get a "not in your scope" error. Log in as the
@@ -305,15 +304,9 @@ cd backend
 .\.venv\Scripts\Activate.ps1
 python -m pytest -q
 # [macOS/Linux: source .venv/bin/activate; python -m pytest -q]
-# Expected: 121 passed — order workflow, rejection, idempotency, overbooking,
+# Expected: 57 passed — order workflow, rejection, idempotency, overbooking,
 # permissions, the 8 role/scope tests, the 8 location-discovery tests,
-# Phase 2 billing, compliance, and the 4 terms-acceptance tests, plus the
-# 16 Phase 1 tests (customisation validation + pricing, conditionals
-# incl. option-only conditions, ready-time engine, capacity overbooking,
-# QR/OTP single-use, duplicate prevention, zones, images) and the 21
-# Phase 2 (Growth) tests (coupon/offer rules, funding separation, redemption
-# release, ad approval flow, reorder re-check, server GST preview, READY
-# notification, live-campaign events).
+# Phase 2 billing, compliance, and the 4 terms-acceptance tests.
 
 # Web app builds:
 cd ..\apps\web;        npm run build
@@ -326,75 +319,33 @@ cd ..\mobile;          npx tsc --noEmit
 
 ## Troubleshooting
 
-| Problem | Fix |
-|---|---|
-| `port 8000 is already in use` | Another backend is running — close that PowerShell window, or start on another port: `uvicorn app.main:app --port 8001` (and point the apps at `:8001`). |
-| `psycopg` / driver error on `postgresql://` | Run `pip install -r requirements.txt` again in the backend venv — it includes `psycopg[binary]`. The backend also normalises plain `postgresql://` URLs automatically. |
+| Problem                                             | Fix                                                                                                                                                                                                               |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `port 8000 is already in use`                       | Another backend is running — close that PowerShell window, or start on another port: `uvicorn app.main:app --port 8001` (and point the apps at `:8001`).                                                          |
+| `psycopg` / driver error on `postgresql://`         | Run `pip install -r requirements.txt` again in the backend venv — it includes `psycopg[binary]`. The backend also normalises plain `postgresql://` URLs automatically.                                            |
 | `prepared statement already exists` / pooler errors | You are probably on the **session pooler (5432)** or a direct connection. Use the **transaction pooler (6543)** URL from Supabase → Settings → Database. The backend already sets `prepare_threshold=0` for this. |
-| Migration fails on `users.role` CHECK | You ran the seed before `003_roles.sql`. Run the files in order: 001 → 002 → 003 → seed. |
-| Mobile app shows no restaurants | Backend not running, or the phone cannot reach `localhost` — use your laptop's LAN IP in `apps/mobile/.env` (Step 5) and make sure phone + laptop share Wi-Fi. |
-| `403` in the admin app | That is the scope system working: the logged-in role cannot see that restaurant/city. Log in with the matching demo account (Step 6). |
-| `npm install` fails on Windows | Delete `node_modules` in that app folder and run `npm install` again; if it still fails, check `node -v` is 22+. |
+| Migration fails on `users.role` CHECK               | You ran the seed before `003_roles.sql`. Run the files in order: 001 → 002 → 003 → seed.                                                                                                                          |
+| Mobile app shows no restaurants                     | Backend not running, or the phone cannot reach `localhost` — use your laptop's LAN IP in `apps/mobile/.env` (Step 5) and make sure phone + laptop share Wi-Fi.                                                    |
+| `403` in the admin app                              | That is the scope system working: the logged-in role cannot see that restaurant/city. Log in with the matching demo account (Step 6).                                                                             |
+| `npm install` fails on Windows                      | Delete `node_modules` in that app folder and run `npm install` again; if it still fails, check `node -v` is 22+.                                                                                                  |
 
 ## What is real vs stubbed
 
-| Area | Status |
-|---|---|
-| Auth/JWT, RBAC, restaurant/city/KAM scope checks | Real (local JWT; Supabase Auth switch documented) |
-| Order state machine, server totals + GST, idempotency | Real |
-| Pickup engine (slots, transactional capacity, OTP verify) | Real |
-| Payments webhook (HMAC, idempotency) | Real structure, **simulated provider** |
-| OTP | **Demo only** — no SMS provider |
-| Notifications | Stored/listed; **no FCM/APNs** |
-| Supabase Postgres | **Connected via `DATABASE_URL`** (transaction pooler, 6543); SQLite is local-dev default only |
-| Customisation engine (groups/options/conditions/templates, server-side pricing) | Real |
-| Smart ready-time engine + scheduled pickup capacity | Real |
-| Quick Pickup Pass (single-use QR + OTP, hashes only) | Real |
-| Zones, kitchen capacity, prep-time rules | Real |
-| Image metadata + signed uploads (gallery/product/banner/offer/zone) | Real (metadata; storage via signed URLs) |
-| Restaurant availability/staff/promotions pages | UI built; some save **locally only** (labelled in-app) |
-| Offers & coupons (3-tab page), advertising campaigns, growth analytics | Real (server-validated, funding split, CSV export) |
-| Ad approval flow + Sponsored labels + real ad events | Real (admin approval required; demo payment labelled) |
-| Reorder with server re-check + diff, favourite dishes, order preview | Real |
-| My Profile / Payment History / Account Settings / support tickets | Real (backed by profile, orders and ticket endpoints) |
-| Multi-outlet management (price overrides, hours, capacity, staff, outlet analytics) | Real (server-priced at order time; plan limits enforced) |
-| Advanced reports (sales/items/peak-hours/zones/cohorts/discount funding; platform GMV/MRR/ad revenue) | Real (live DB queries; CSV export on every report) |
-| Outbound webhooks (HMAC-signed, outbox + 5-attempt retry) + aggregator intake (signed, deduped, menu-priced) | Real (generic route — **not** a live Zomato/Swiggy integration) |
-| Loyalty points + tiers (earn on PAID only, redeem with server caps, refund on cancel) | Real (rates in platform settings, never hardcoded) |
-| Automated marketing campaigns (lapsed/first-order/birthday/welcome, 7-day frequency cap) | Real (coupon + in-app notification queued; **no email/SMS sent** without a provider) |
-| KDS audible alert + print ticket | Real (Web Audio beep; print stylesheet) |
-| Scheduled report exports | CSV download real; **email export only when an email provider is configured** (marked `not_configured` until then) |
-| Notifications list + ready-to-collect counter/instructions | Real (READY creates an `order_ready` notification) |
+| Area                                                      | Status                                                                                        |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Auth/JWT, RBAC, restaurant/city/KAM scope checks          | Real (local JWT; Supabase Auth switch documented)                                             |
+| Order state machine, server totals + GST, idempotency     | Real                                                                                          |
+| Pickup engine (slots, transactional capacity, OTP verify) | Real                                                                                          |
+| Payments webhook (HMAC, idempotency)                      | Real structure, **simulated provider**                                                        |
+| OTP                                                       | **Demo only** — no SMS provider                                                               |
+| Notifications                                             | Stored/listed; **no FCM/APNs**                                                                |
+| Supabase Postgres                                         | **Connected via `DATABASE_URL`** (transaction pooler, 6543); SQLite is local-dev default only |
+| Restaurant availability/staff/promotions pages            | UI built; some save **locally only** (labelled in-app)                                        |
 
-## Verified (2026-12-06)
+## Verified (2026-12-05)
 
-- Phase 4 (Scale, 2026-12-06): multi-outlet management, advanced reports,
-  webhooks + aggregator intake, loyalty points/tiers, automated marketing
-  campaigns — see `docs/milestones.md` and `docs/integrations.md`. Backend
-  `pytest`: **151 passed** (136 existing + 15 new Phase 4).
-- Live 21-step Phase 4 smoke test passed (script: `/tmp/nahiq-phase4-smoke.py`,
-  not committed): second outlet at a different price → order at the outlet
-  price → webhook registered → order → webhook delivered with a valid HMAC
-  signature → points earned → 10 points redeemed at checkout → marketing
-  job queued a coupon for the lapsed customer only → reports matched the
-  real orders (GMV ₹493.50).
-- Phase 3 (Differentiation, 2026-12-06): break-time ordering, advanced kitchen capacity buckets,
-  group ordering, advanced zones, personalised promotions, campaign analytics — see
-  `docs/milestones.md`. Backend `pytest`: **136 passed** (121 + 15 new Phase 3).
-- Phase 2 verification (2026-12-06) fixed 7 bugs (READY-transition `order_number` AttributeError,
-  ad-package seeding never committing, ad-event singular/plural count mapping, two Phase 2
-  test bugs, one unverified-restaurant test setup, and three frontend type errors).
-- `npm run build` passes for website, restaurant and admin; mobile `npx tsc --noEmit` clean.
-- Live 20-step Phase 2 smoke test passed (offer + coupon → order → cancel → redemption
-  released → ad campaign → admin approve → Sponsored → reorder price-change diff).
-- Live end-to-end smoke test against the running API (temp SQLite DB):
-  browse → customise a product with a conditional question (Size=Large →
-  "Choose a drink") → Quick Pickup checkout → simulated payment → status
-  tracking (Accepted → Preparing → Ready) → QR pickup pass issued →
-  verified (COLLECTED) → second verification rejected (400). Server-side
-  pricing verified: ₹199 base + ₹50 Large + ₹30 Coke = ₹279 + 5% GST =
-  ₹292.95; duplicate order blocked by Idempotency-Key. All 38 smoke steps
-  passed (script: `/tmp/nahiq-smoke.py`, not committed).
+- Backend `pytest`: **14 passed** (order workflow, rejection, idempotency,
+  overbooking, permissions, role/scope).
 - Live scope check against the running API: KAM gets `403` on an unmapped
   restaurant and `200` on a mapped one; City Manager gets `403` verifying a
   Coimbatore restaurant and `200` in Chennai; customer and shop owner get

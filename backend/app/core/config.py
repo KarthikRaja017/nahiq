@@ -1,5 +1,25 @@
 """Core configuration — env-driven, no secrets committed."""
 import os
+from pathlib import Path
+
+# Auto-load Supabase Storage / auth keys from backend/.env when not already
+# exported in the shell (without overriding DATABASE_URL or test env vars).
+_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+_AUTO_LOAD_KEYS = {
+    "SUPABASE_URL",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "SUPABASE_STORAGE_BUCKET",
+    "SUPABASE_JWT_SECRET",
+}
+if _ENV_FILE.is_file():
+    for _raw in _ENV_FILE.read_text(encoding="utf-8").splitlines():
+        _line = _raw.strip()
+        if not _line or _line.startswith("#") or "=" not in _line:
+            continue
+        _k, _v = _line.split("=", 1)
+        _k = _k.strip()
+        if _k in _AUTO_LOAD_KEYS and _v.strip() and not os.environ.get(_k):
+            os.environ[_k] = _v.strip().strip('"').strip("'")
 
 
 class Settings:

@@ -18,6 +18,9 @@
   --color-lavender-light: #e9dfff;
   --color-line: #e7dff5;
   --color-cream: #fffaf5;
+  --color-surface: #faf8ff;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 
   --animate-float: float 6s ease-in-out infinite;
   --animate-float-slow: float 8s ease-in-out 1.2s infinite;
@@ -62,11 +65,11 @@ html {
 
 @layer base {
   body {
-    background: #ffffff;
+    background: var(--color-surface);
     color: var(--color-ink);
     font-family: var(--font-sans);
     font-weight: 500;
-    line-height: 1.65;
+    line-height: 1.55;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -74,8 +77,8 @@ html {
   h2,
   h3,
   h4 {
-    line-height: 1.08;
-    letter-spacing: -0.03em;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
     font-weight: 800;
     color: var(--color-ink);
   }
@@ -92,4 +95,29 @@ html {
 }
 .no-scrollbar {
   scrollbar-width: none;
+}
+
+/* Hide scrollbars at rest; show thin thumb only while actively scrolling */
+.scroll-on-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.scroll-on-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scroll-on-scroll::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border-radius: 9999px;
+}
+.scroll-on-scroll.is-scrolling::-webkit-scrollbar-thumb {
+  background-color: rgba(102, 91, 121, 0.4);
+}
+@supports not selector(::-webkit-scrollbar) {
+  .scroll-on-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  .scroll-on-scroll.is-scrolling {
+    scrollbar-color: rgba(102, 91, 121, 0.4) transparent;
+  }
 }

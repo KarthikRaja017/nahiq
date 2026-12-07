@@ -1,5 +1,5 @@
 import * as Location from "expo-location";
-import * as SecureStore from "expo-secure-store";
+import * as SecureStore from "../lib/secureStorage";
 import { create } from "zustand";
 import { CHENNAI_AREA_COORDS } from "../lib/chennai";
 import { useAuth } from "./auth";

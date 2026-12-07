@@ -14,7 +14,7 @@ Supabase transaction pooler (port 6543, PgBouncer transaction mode):
 - ``pool_pre_ping=True`` drops dead pooled connections instead of failing
   the first query after an idle period.
 """
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from app.core.config import settings
@@ -52,3 +52,52 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def _sqlite_default_literal(col) -> str | None:
+    if col.default is None or callable(col.default.arg):
+        return None
+    val = col.default.arg
+    if isinstance(val, bool):
+        return "1" if val else "0"
+    if isinstance(val, (int, float)):
+        return str(val)
+    if isinstance(val, str):
+        return "'" + val.replace("'", "''") + "'"
+    return None
+
+
+def sync_sqlite_schema(bind_engine=engine) -> None:
+    """Add any model columns missing from an existing local SQLite DB.
+
+    ``Base.metadata.create_all`` creates new tables but leaves existing
+    tables untouched, so pulling model changes on a populated ``nahiq.db``
+    raises ``sqlite3.OperationalError: no such column``. Only runs on SQLite.
+    """
+    if bind_engine.dialect.name != "sqlite":
+        return
+
+    insp = inspect(bind_engine)
+    prep = bind_engine.dialect.identifier_preparer
+    alter_stmts: list[str] = []
+
+    for table_name, table in Base.metadata.tables.items():
+        if not insp.has_table(table_name):
+            continue
+        existing = {c["name"] for c in insp.get_columns(table_name)}
+        for col in table.columns:
+            if col.name in existing:
+                continue
+            col_type = col.type.compile(bind_engine.dialect)
+            default_sql = _sqlite_default_literal(col)
+            default_clause = f" DEFAULT {default_sql}" if default_sql is not None else ""
+            not_null = " NOT NULL" if (not col.nullable and default_sql is not None) else ""
+            alter_stmts.append(
+                f"ALTER TABLE {prep.quote(table_name)} "
+                f"ADD COLUMN {prep.quote(col.name)} {col_type}{not_null}{default_clause}"
+            )
+
+    if alter_stmts:
+        with bind_engine.begin() as conn:
+            for stmt in alter_stmts:
+                conn.execute(text(stmt))

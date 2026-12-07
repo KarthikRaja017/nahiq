@@ -144,6 +144,9 @@ export interface MenuItem {
 export interface MenuCategory {
   id: string | number;
   name: string;
+  description?: string | null;
+  image_url?: string | null;
+  sort_order?: number;
   items: MenuItem[];
 }
 export interface RestaurantMenuResponse {
@@ -764,8 +767,18 @@ export function createClient(opts: ClientOptions = {}) {
     /** FSSAI renewal — back to the re-verification queue. */
     renewFssai: (id: string | number, payload: { fssai_valid_until: string; fssai_document_url?: string; fssai_license_number?: string }) =>
       req<ScopedRestaurant>(`/restaurants/${id}/fssai`, { method: "PATCH", body: JSON.stringify(payload) }),
+    uploadStatus: () =>
+      req<{ configured: boolean; bucket: string; supabase_url_set: boolean; service_key_set: boolean }>("/uploads/status"),
+    updateRestaurant: (id: string | number, payload: { image_url?: string | null; description?: string | null; cuisine_type?: string | null; avg_prep_time_minutes?: number; is_veg?: boolean }) =>
+      req<ScopedRestaurant>(`/restaurants/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+    createMenuCategory: (restaurantId: string | number, payload: { name: string; description?: string | null; image_url?: string | null; sort_order?: number }) =>
+      req<MenuCategory>(`/restaurants/${restaurantId}/categories`, { method: "POST", body: JSON.stringify(payload) }),
+    updateMenuCategory: (categoryId: string | number, payload: { name?: string; description?: string | null; image_url?: string | null; sort_order?: number }) =>
+      req<MenuCategory>(`/menu-categories/${categoryId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+    deleteMenuCategory: (categoryId: string | number) =>
+      req<{ deleted: boolean; id: number }>(`/menu-categories/${categoryId}`, { method: "DELETE" }),
     /** Signed upload: {signed_url, path, public_url} or 503 when unconfigured. */
-    signUpload: (payload: { restaurant_id: number; kind: "menu" | "logo" | "cover" | "fssai" | "gallery" | "product" | "variant" | "addon" | "banner" | "offer" | "ad" | "cuisine" | "zone"; filename: string; content_type: string; size_bytes: number }) =>
+    signUpload: (payload: { restaurant_id: number; kind: "menu" | "category" | "logo" | "cover" | "fssai" | "gallery" | "product" | "variant" | "addon" | "banner" | "offer" | "ad" | "cuisine" | "zone"; filename: string; content_type: string; size_bytes: number }) =>
       req<{ signed_url: string; path: string; public_url: string; bucket: string }>("/uploads/sign", { method: "POST", body: JSON.stringify(payload) }),
     adminOverview: () => req<AdminOverview>("/admin/overview"),
     adminAuditLogs: () => req<Record<string, unknown>[]>("/admin/audit-logs"),

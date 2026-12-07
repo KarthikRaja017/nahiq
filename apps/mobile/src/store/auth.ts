@@ -1,4 +1,4 @@
-import * as SecureStore from "expo-secure-store";
+import * as SecureStore from "../lib/secureStorage";
 import { create } from "zustand";
 import type { User } from "@nahiq/api-client";
 import { api, setAuthToken } from "../lib/api";

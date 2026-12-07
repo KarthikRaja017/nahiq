@@ -16,7 +16,7 @@ from app.schemas import ImageAssetIn
 
 router = APIRouter(prefix="/images", tags=["images"])
 
-KINDS = {"logo", "cover", "gallery", "product", "variant", "addon",
+KINDS = {"logo", "cover", "gallery", "product", "category", "variant", "addon",
          "banner", "offer", "ad", "cuisine", "zone"}
 OWNER_TYPES = {"restaurant", "menu_item", "coupon", "zone", "platform"}
 

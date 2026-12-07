@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { FlatList, Image, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { ChevronDown, Clock, MapPin, Search, Star, Zap } from "lucide-react-native";
+import { ChevronDown, MapPin, Search, Star, Tag, Zap } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Offer } from "@nahiq/api-client";
 import { api, errorMessage } from "../../src/lib/api";
@@ -10,17 +10,18 @@ import { useAuth } from "../../src/store/auth";
 import { useLocation, DEFAULT_NEARBY_RADIUS_KM, NEARBY_RADII } from "../../src/store/location";
 import { usePreferences } from "../../src/store/preferences";
 import { RestaurantCard } from "../../src/components/RestaurantCard";
-import { C, Chip, EmptyState, ErrorView, LoadingView, SectionHeader } from "../../src/components/ui";
+import { C, Chip, EmptyState, ErrorView, LoadingView, SectionHeader, VegMark, cardShadow } from "../../src/components/ui";
 import { inr } from "../../src/lib/format";
+import { cuisinePhoto, dishPhoto } from "../../src/lib/foodImages";
 
 const CUISINES = [
-  { name: "South Indian", color: "#F59E0B" },
-  { name: "North Indian", color: "#EF4444" },
-  { name: "Chinese", color: "#DC2626" },
-  { name: "Biryani", color: "#B45309" },
-  { name: "Continental", color: "#7C3AED" },
-  { name: "Fast Food", color: "#EA580C" },
-  { name: "Desserts", color: "#DB2777" },
+  "South Indian",
+  "North Indian",
+  "Biryani",
+  "Chinese",
+  "Continental",
+  "Fast Food",
+  "Desserts",
 ];
 
 export default function Home() {
@@ -30,11 +31,8 @@ export default function Home() {
   const user = useAuth((s) => s.user);
   const favourites = usePreferences((s) => s.favouriteRestaurantIds);
   const recentlyViewed = usePreferences((s) => s.recentlyViewedIds);
-  const [cuisine, setCuisine] = useState<string | null>(null);
+  const [cuisine] = useState<string | null>(null);
   const [zoneId, setZoneId] = useState<string | null>(null);
-  // Phase 3 Break-Time Ordering: 15/30/45/60 min; null = no break filter.
-  const [breakMinutes, setBreakMinutes] = useState<number | null>(null);
-  const [fitsBreakOnly, setFitsBreakOnly] = useState(false);
 
   const geoCoords = useLocation((s) => s.coords);
   const geoLabel = useLocation((s) => s.label);
@@ -54,17 +52,13 @@ export default function Home() {
   const zones = zonesQuery.data ?? [];
 
   const nearbyQuery = useQuery({
-    queryKey: ["nearby", geoCoords?.latitude, geoCoords?.longitude, radius, zoneId, breakMinutes],
+    queryKey: ["nearby", geoCoords?.latitude, geoCoords?.longitude, radius, zoneId],
     queryFn: () =>
-      api.nearbyRestaurants(geoCoords!.latitude, geoCoords!.longitude, radius, zoneId ?? undefined, breakMinutes ?? undefined),
+      api.nearbyRestaurants(geoCoords!.latitude, geoCoords!.longitude, radius, zoneId ?? undefined),
     enabled: geoCoords !== null,
   });
-  const nearby = useMemo(() => {
-    const list = nearbyQuery.data?.restaurants ?? [];
-    if (breakMinutes && fitsBreakOnly) return list.filter((r) => r.break_fit?.fits);
-    return list;
-  }, [nearbyQuery.data, breakMinutes, fitsBreakOnly]);
-  // Phase 3 — personalised promotions from real order history.
+  const nearby = useMemo(() => nearbyQuery.data?.restaurants ?? [], [nearbyQuery.data]);
+
   const personalisedQuery = useQuery({
     queryKey: ["recommendations", "personalised"],
     queryFn: () => api.personalisedRecommendations(),
@@ -72,7 +66,7 @@ export default function Home() {
     staleTime: 60_000,
   });
   const personalised = personalisedQuery.data;
-  // Phase 3 — selected zone detail: pickup points + operating rules.
+
   const zoneDetailQuery = useQuery({
     queryKey: ["zone", zoneId],
     queryFn: () => api.getZone(zoneId!),
@@ -97,17 +91,24 @@ export default function Home() {
     queryFn: () => api.listBanners(),
     staleTime: 60_000,
   });
-  const banners = (bannersQuery.data ?? []).filter((b) => b.url);
+  const allPlatformImages = useMemo(() => bannersQuery.data ?? [], [bannersQuery.data]);
+  const banners = allPlatformImages.filter((b) => b.kind === "banner" && b.url);
+  const uploadedCuisinePhotos = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const img of allPlatformImages) {
+      if (img.kind === "cuisine" && img.url) {
+        map.set(img.owner_id.toLowerCase(), img.url);
+      }
+    }
+    return map;
+  }, [allPlatformImages]);
 
-  // Restaurants that currently have an active offer (coupon).
   const offersQuery = useQuery({
     queryKey: ["coupons", "active"],
     queryFn: () => api.listCoupons().catch(() => []),
     staleTime: 60_000,
   });
 
-  // Live offers (restaurant + NahiQ platform offers) for the first few
-  // open restaurants — feeds the Home promos strip.
   const openRestaurants = useMemo(() => restaurants.filter((r) => r.is_open && r.accepts_orders), [restaurants]);
   const promoOffersQuery = useQuery({
     queryKey: ["offers", "home", openRestaurants.slice(0, 6).map((r) => r.id).join(",")],
@@ -130,7 +131,6 @@ export default function Home() {
     [offersQuery.data, promoOffers],
   );
 
-  // Popular dishes: best-sellers from the nearest restaurants' menus.
   const dishesQuery = useQuery({
     queryKey: ["popular-dishes", nearby.slice(0, 3).map((r) => r.id).join(",")],
     queryFn: async () => {
@@ -143,9 +143,13 @@ export default function Home() {
         const all = [...(m.categories ?? []).flatMap((c) => c.items), ...(m.uncategorised ?? [])];
         for (const item of all.filter((x) => x.is_available).slice(0, 2)) {
           dishes.push({
-            id: String(item.id), name: item.name, price_paise: item.price_paise,
-            image_url: item.image_url, restaurantId: String(nearby[i].id),
-            restaurantName: nearby[i].name, is_veg: item.is_veg,
+            id: String(item.id),
+            name: item.name,
+            price_paise: item.price_paise,
+            image_url: item.image_url,
+            restaurantId: String(nearby[i].id),
+            restaurantName: nearby[i].name,
+            is_veg: item.is_veg,
           });
         }
       });
@@ -185,36 +189,81 @@ export default function Home() {
 
   return (
     <ScrollView
-      style={{ flex: 1, backgroundColor: "#FFFFFF" }}
+      style={{ flex: 1, backgroundColor: "#FAF8FF" }}
       refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} />}
     >
-      {/* Zone / location header */}
-      <View style={{ backgroundColor: "#FFFFFF", paddingHorizontal: 16, paddingTop: Math.max(insets.top, 16) + 8, paddingBottom: 12 }}>
+      {/* Swiggy/Zomato-style location + search header */}
+      <View
+        style={{
+          backgroundColor: "#FFFFFF",
+          paddingHorizontal: 16,
+          paddingTop: Math.max(insets.top, 14) + 8,
+          paddingBottom: 14,
+          borderBottomWidth: 1,
+          borderBottomColor: C.border,
+        }}
+      >
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-          <Image source={require("../../assets/nahiq-logo.png")} style={{ width: 118, height: 38 }} resizeMode="contain" />
           <Pressable
             onPress={() => router.push("/(auth)/location")}
             style={({ pressed }) => ({
               flexDirection: "row",
               alignItems: "center",
-              gap: 6,
-              backgroundColor: C.lavender,
-              borderWidth: 1,
-              borderColor: C.border,
-              borderRadius: 9999,
-              paddingHorizontal: 12,
-              paddingVertical: 7,
-              maxWidth: 185,
+              gap: 8,
+              flex: 1,
               opacity: pressed ? 0.8 : 1,
             })}
           >
-            <MapPin size={14} color={C.orange} />
-            <Text style={{ color: C.primaryPurple, fontWeight: "700", fontSize: 13 }} numberOfLines={1}>
-              {selectedZone?.name ?? geoLabel ?? location.area ?? location.city}
-            </Text>
-            <ChevronDown size={14} color={C.primaryPurple} />
+            <View
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 12,
+                backgroundColor: "#FFF2E8",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <MapPin size={18} color={C.orange} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <Text style={{ color: C.text, fontWeight: "800", fontSize: 16 }} numberOfLines={1}>
+                  {selectedZone?.name ?? geoLabel ?? location.area ?? location.city}
+                </Text>
+                <ChevronDown size={15} color={C.text} />
+              </View>
+              <Text style={{ color: C.textSecondary, fontSize: 12, fontWeight: "500" }} numberOfLines={1}>
+                {location.city} · Fresh pickup nearby
+              </Text>
+            </View>
           </Pressable>
+          <Image source={require("../../assets/nahiq-logo.png")} style={{ width: 92, height: 30 }} resizeMode="contain" />
         </View>
+
+        {/* Search bar right inside the sticky-feel header */}
+        <Pressable
+          onPress={() => router.push("/(tabs)/search")}
+          style={({ pressed }) => ({
+            backgroundColor: "#FAF8FF",
+            borderWidth: 1,
+            borderColor: C.border,
+            borderRadius: 14,
+            paddingHorizontal: 14,
+            paddingVertical: 12,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            marginTop: 14,
+            opacity: pressed ? 0.9 : 1,
+          })}
+        >
+          <Search size={18} color={C.orange} />
+          <Text style={{ color: C.textSecondary, fontSize: 14, fontWeight: "500", flex: 1 }}>
+            Search for biryani, dosa, or restaurants…
+          </Text>
+        </Pressable>
+
         {zones.length > 0 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: 12 }}>
             <Chip label="All areas" selected={zoneId === null} onPress={() => setZoneId(null)} />
@@ -223,27 +272,15 @@ export default function Home() {
             ))}
           </ScrollView>
         ) : null}
-        {/* Phase 3 — Break-Time Ordering: pick your break, see only what fits. */}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 12, flexWrap: "wrap" }}>
-          <Text style={{ fontSize: 13, fontWeight: "700", color: C.text }}>My break:</Text>
-          {[15, 30, 45, 60].map((m) => (
-            <Chip key={m} label={`${m} min`} selected={breakMinutes === m} onPress={() => { setBreakMinutes(breakMinutes === m ? null : m); setFitsBreakOnly(false); }} />
-          ))}
-          {breakMinutes ? (
-            <Chip label="Fits my break only" selected={fitsBreakOnly} onPress={() => setFitsBreakOnly(!fitsBreakOnly)} />
-          ) : null}
-        </View>
-        {breakMinutes && nearbyQuery.data ? (
-          <Text style={{ fontSize: 12, color: C.textSecondary, paddingTop: 6 }}>
-            {nearby.filter((r) => r.break_fit?.fits).length} of {nearbyQuery.data.restaurants.length} nearby restaurants fit your {breakMinutes}-min break.
-          </Text>
-        ) : null}
+
         {selectedZone && zoneDetail ? (
           <View style={{ backgroundColor: C.lavender, borderRadius: 14, padding: 12, marginTop: 12 }}>
             <Text style={{ fontSize: 13, fontWeight: "800", color: C.primaryPurple }}>{selectedZone.name}</Text>
             {(() => {
               const rules = zoneDetail.operating_rules as Record<string, unknown> | undefined;
-              const points = Array.isArray(zoneDetail.pickup_points) ? (zoneDetail.pickup_points as { name: string; instructions?: string | null }[]) : [];
+              const points = Array.isArray(zoneDetail.pickup_points)
+                ? (zoneDetail.pickup_points as { name: string; instructions?: string | null }[])
+                : [];
               return (
                 <>
                   {rules?.hours ? <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 4 }}>Hours: {String(rules.hours)}</Text> : null}
@@ -252,9 +289,13 @@ export default function Home() {
                       Pickup points: {points.map((p) => p.name).join(" · ")}
                     </Text>
                   ) : null}
-                  {points.map((p) => p.instructions ? (
-                    <Text key={p.name} style={{ fontSize: 12, color: C.textSecondary }}>{p.name}: {p.instructions}</Text>
-                  ) : null)}
+                  {points.map((p) =>
+                    p.instructions ? (
+                      <Text key={p.name} style={{ fontSize: 12, color: C.textSecondary }}>
+                        {p.name}: {p.instructions}
+                      </Text>
+                    ) : null,
+                  )}
                 </>
               );
             })()}
@@ -262,113 +303,110 @@ export default function Home() {
         ) : null}
       </View>
 
-      {/* Greeting hero + search */}
+      {/* Hero banner */}
       <View
         style={{
           marginHorizontal: 16,
-          borderRadius: 24,
+          marginTop: 16,
+          borderRadius: 22,
           backgroundColor: C.primaryPurple,
           padding: 18,
           overflow: "hidden",
+          ...cardShadow,
         }}
       >
         <View
           style={{
             position: "absolute",
-            right: -28,
-            top: -28,
-            width: 120,
-            height: 120,
-            borderRadius: 60,
+            right: -30,
+            top: -30,
+            width: 130,
+            height: 130,
+            borderRadius: 65,
             backgroundColor: C.royalPurple,
-            opacity: 0.55,
+            opacity: 0.65,
           }}
         />
         <View
           style={{
             alignSelf: "flex-start",
-            backgroundColor: "rgba(255, 106, 0, 0.18)",
+            backgroundColor: "rgba(255, 106, 0, 0.22)",
             borderRadius: 9999,
             paddingHorizontal: 10,
             paddingVertical: 4,
           }}
         >
-          <Text style={{ color: "#FFB380", fontSize: 11, fontWeight: "700", letterSpacing: 0.6 }}>
-            SKIP THE QUEUE
+          <Text style={{ color: "#FFB380", fontSize: 10.5, fontWeight: "800", letterSpacing: 0.6 }}>
+            ZERO WAITING · SKIP THE QUEUE
           </Text>
         </View>
-        <Text style={{ color: "#FFFFFF", fontSize: 23, fontWeight: "800", marginTop: 10 }}>
-          {user?.full_name ? `Hey ${user.full_name.split(" ")[0]}, we've got you!` : "Order ahead & go."}
+        <Text style={{ color: "#FFFFFF", fontSize: 22, fontWeight: "800", marginTop: 10 }}>
+          {user?.full_name ? `Hungry, ${user.full_name.split(" ")[0]}? Order ahead.` : "Order ahead & pick up hot."}
         </Text>
-        <Text style={{ color: "#E9DFFF", fontSize: 13.5, marginTop: 4 }}>
-          Discover authentic flavours in your city — fresh pickup, ready when you arrive.
+        <Text style={{ color: "#E9DFFF", fontSize: 13, marginTop: 4, lineHeight: 18 }}>
+          Fresh food from local kitchens — ready at the counter the moment you arrive.
         </Text>
-        <Pressable
-          onPress={() => router.push("/(tabs)/search")}
-          style={({ pressed }) => ({
-            backgroundColor: "#FFFFFF",
-            borderRadius: 14,
-            paddingHorizontal: 14,
-            paddingVertical: 12,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 10,
-            marginTop: 16,
-            opacity: pressed ? 0.92 : 1,
-          })}
-        >
-          <Search size={18} color={C.primaryPurple} />
-          <Text style={{ color: C.textSecondary, fontSize: 14, fontWeight: "500" }}>
-            Search restaurants or dishes…
-          </Text>
-        </Pressable>
       </View>
 
-      <View style={{ paddingHorizontal: 16, paddingTop: 18 }}>
-        {/* Category circles */}
-        <SectionHeader title="What's on your mind?" />
+      <View style={{ paddingHorizontal: 16, paddingTop: 20 }}>
+        {/* Swiggy-style circular real food photo categories */}
+        <SectionHeader
+          title="What's on your mind?"
+          actionLabel="Explore"
+          onAction={() => router.push("/(tabs)/explore")}
+        />
         <FlatList
           horizontal
           showsHorizontalScrollIndicator={false}
           data={CUISINES}
-          keyExtractor={(c) => c.name}
-          contentContainerStyle={{ paddingVertical: 12, gap: 14 }}
-          renderItem={({ item }) => (
-            <Pressable
-              onPress={() => router.push({ pathname: "/(tabs)/explore", params: { cuisine: item.name } })}
-              style={{ alignItems: "center", width: 72 }}
-            >
-              <View
-                style={{
-                  width: 64,
-                  height: 64,
-                  borderRadius: 32,
-                  backgroundColor: `${item.color}1F`,
-                  borderWidth: 1,
-                  borderColor: `${item.color}55`,
+          keyExtractor={(c) => c}
+          contentContainerStyle={{ paddingVertical: 14, gap: 14 }}
+          renderItem={({ item }) => {
+            const photoUrl = cuisinePhoto(item, uploadedCuisinePhotos.get(item.toLowerCase()));
+            return (
+              <Pressable
+                onPress={() => router.push({ pathname: "/(tabs)/explore", params: { cuisine: item } })}
+                style={({ pressed }) => ({
                   alignItems: "center",
-                  justifyContent: "center",
-                }}
+                  width: 78,
+                  transform: [{ scale: pressed ? 0.95 : 1 }],
+                })}
               >
-                <Text style={{ fontSize: 22, fontWeight: "800", color: item.color }}>{item.name.slice(0, 1)}</Text>
-              </View>
-              <Text style={{ fontSize: 12, fontWeight: "600", color: C.text, marginTop: 6, textAlign: "center" }} numberOfLines={2}>
-                {item.name}
-              </Text>
-            </Pressable>
-          )}
+                <View
+                  style={{
+                    width: 70,
+                    height: 70,
+                    borderRadius: 35,
+                    borderWidth: 2,
+                    borderColor: "#FFFFFF",
+                    overflow: "hidden",
+                    backgroundColor: C.lavender,
+                    ...cardShadow,
+                  }}
+                >
+                  <Image source={{ uri: photoUrl }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />
+                </View>
+                <Text
+                  style={{ fontSize: 12, fontWeight: "700", color: C.text, marginTop: 7, textAlign: "center" }}
+                  numberOfLines={2}
+                >
+                  {item}
+                </Text>
+              </Pressable>
+            );
+          }}
         />
 
-        {/* Promo banner carousel (platform-managed; hidden when empty) */}
+        {/* Promo banner carousel (uploaded from Admin/Supabase) */}
         {banners.length > 0 ? (
-          <View style={{ marginTop: 6, marginBottom: 18 }}>
-            <SectionHeader title="Offers for you" />
+          <View style={{ marginTop: 6, marginBottom: 20 }}>
+            <SectionHeader title="Spotlight offers" />
             <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingTop: 12 }}>
               {banners.map((b) => (
                 <Image
                   key={b.id}
                   source={{ uri: b.url! }}
-                  style={{ width: 300, height: 140, borderRadius: 16 }}
+                  style={{ width: 312, height: 150, borderRadius: 18 }}
                   resizeMode="cover"
                   accessibilityLabel={b.alt_text ?? "Promotion"}
                 />
@@ -377,34 +415,49 @@ export default function Home() {
           </View>
         ) : null}
 
-        {/* Live offers from restaurants + NahiQ platform offers */}
+        {/* Live offers */}
         {promoOffers.length > 0 ? (
-          <View style={{ marginBottom: 18 }}>
-            <SectionHeader title="Live offers" />
+          <View style={{ marginBottom: 22 }}>
+            <SectionHeader title="Deals & offers" />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingTop: 12 }}>
               {promoOffers.slice(0, 8).map((o) => {
                 const restaurant = restaurants.find((r) => String(r.id) === String(o.restaurant_id));
                 const deal =
                   o.discount_type === "percent"
-                    ? `${o.discount_value}% off`
+                    ? `${o.discount_value}% OFF`
                     : o.discount_type === "fixed"
-                      ? `${inr(o.discount_value)} off`
+                      ? `${inr(o.discount_value)} OFF`
                       : o.discount_type === "bogo"
-                        ? `Buy ${o.buy_quantity ?? 1} get ${o.free_quantity ?? 1} free`
-                        : "Free item";
+                        ? `BUY ${o.buy_quantity ?? 1} GET ${o.free_quantity ?? 1}`
+                        : "FREE ITEM";
                 return (
                   <Pressable
                     key={o.id}
                     onPress={() => o.restaurant_id && router.push(`/restaurant/${o.restaurant_id}`)}
-                    style={{ width: 220, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 14, backgroundColor: "#FFF7ED" }}
+                    style={({ pressed }) => ({
+                      width: 230,
+                      borderWidth: 1,
+                      borderColor: "#FED7AA",
+                      borderRadius: 18,
+                      padding: 14,
+                      backgroundColor: "#FFF7ED",
+                      transform: [{ scale: pressed ? 0.97 : 1 }],
+                      ...cardShadow,
+                    })}
                   >
-                    <Text style={{ fontSize: 11, fontWeight: "800", color: C.orange }}>
-                      {o.funding_source === "nahiq_funded" ? "NAHIQ PROMOTION" : "OFFER"}
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <Tag size={13} color={C.orange} />
+                      <Text style={{ fontSize: 10.5, fontWeight: "800", color: C.orange, letterSpacing: 0.4 }}>
+                        {o.funding_source === "nahiq_funded" ? "NAHIQ DEAL" : "RESTAURANT OFFER"}
+                      </Text>
+                    </View>
+                    <Text style={{ fontSize: 18, fontWeight: "800", color: C.text, marginTop: 6 }}>{deal}</Text>
+                    <Text style={{ fontSize: 13, fontWeight: "700", color: C.text, marginTop: 2 }} numberOfLines={1}>
+                      {o.name}
                     </Text>
-                    <Text style={{ fontSize: 15, fontWeight: "800", color: C.text, marginTop: 4 }}>{deal}</Text>
-                    <Text style={{ fontSize: 13, fontWeight: "700", color: C.text, marginTop: 2 }} numberOfLines={1}>{o.name}</Text>
-                    <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 2 }} numberOfLines={1}>
-                      {restaurant?.name ?? "All restaurants"}{o.min_order_paise ? ` · min ${inr(o.min_order_paise)}` : ""}
+                    <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 3 }} numberOfLines={1}>
+                      {restaurant?.name ?? "All restaurants"}
+                      {o.min_order_paise ? ` · min ${inr(o.min_order_paise)}` : ""}
                     </Text>
                   </Pressable>
                 );
@@ -413,19 +466,39 @@ export default function Home() {
           </View>
         ) : null}
 
-        {/* Phase 3 — personalised promotions, computed from your real order history. */}
+        {/* Personalised promotions */}
         {personalised && personalised.offers.length > 0 ? (
-          <View style={{ marginBottom: 18 }}>
+          <View style={{ marginBottom: 22 }}>
             <SectionHeader title={personalised.headline} />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingTop: 12 }}>
               {personalised.offers.slice(0, 8).map((o) => {
-                const deal = o.discount_type === "percent" ? `${o.discount_value}% off` : o.discount_type === "fixed" ? `${inr(o.discount_value)} off` : o.discount_type === "bogo" ? `Buy ${o.buy_quantity ?? 1} get ${o.free_quantity ?? 1} free` : "Free item";
+                const deal =
+                  o.discount_type === "percent"
+                    ? `${o.discount_value}% OFF`
+                    : o.discount_type === "fixed"
+                      ? `${inr(o.discount_value)} OFF`
+                      : o.discount_type === "bogo"
+                        ? `BUY ${o.buy_quantity ?? 1} GET ${o.free_quantity ?? 1}`
+                        : "FREE ITEM";
                 return (
-                  <Pressable key={o.id} onPress={() => o.restaurant_id && router.push(`/restaurant/${o.restaurant_id}`)}
-                    style={{ width: 220, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 14, backgroundColor: "#F5F0FF" }}>
+                  <Pressable
+                    key={o.id}
+                    onPress={() => o.restaurant_id && router.push(`/restaurant/${o.restaurant_id}`)}
+                    style={{
+                      width: 225,
+                      borderWidth: 1,
+                      borderColor: C.border,
+                      borderRadius: 18,
+                      padding: 14,
+                      backgroundColor: "#F5F0FF",
+                      ...cardShadow,
+                    }}
+                  >
                     <Text style={{ fontSize: 11, fontWeight: "800", color: C.primaryPurple }}>{o.reason}</Text>
-                    <Text style={{ fontSize: 15, fontWeight: "800", color: C.text, marginTop: 4 }}>{deal}</Text>
-                    <Text style={{ fontSize: 13, fontWeight: "700", color: C.text, marginTop: 2 }} numberOfLines={1}>{o.name}</Text>
+                    <Text style={{ fontSize: 18, fontWeight: "800", color: C.text, marginTop: 6 }}>{deal}</Text>
+                    <Text style={{ fontSize: 13, fontWeight: "700", color: C.text, marginTop: 2 }} numberOfLines={1}>
+                      {o.name}
+                    </Text>
                   </Pressable>
                 );
               })}
@@ -436,19 +509,19 @@ export default function Home() {
         {/* Near you */}
         <View style={{ marginBottom: 12 }}>
           <SectionHeader
-            title={geoCoords ? `Near you — within ${radius} km` : "Near you"}
+            title={geoCoords ? `Near you · within ${radius} km` : "Near you"}
             actionLabel="Map"
             onAction={() => router.push("/(tabs)/map")}
           />
         </View>
         {geoCoords ? (
           <>
-            <View style={{ flexDirection: "row", gap: 8, marginBottom: 12 }}>
+            <View style={{ flexDirection: "row", gap: 8, marginBottom: 14, flexWrap: "wrap", alignItems: "center" }}>
               {NEARBY_RADII.map((r) => (
                 <Chip key={r} label={`${r} km`} selected={radius === r} onPress={() => setRadius(r)} />
               ))}
-              <Text style={{ alignSelf: "center", fontSize: 12, color: C.textSecondary }}>
-                from {geoLabel ?? "your location"}
+              <Text style={{ fontSize: 12, color: C.textSecondary, fontWeight: "600" }}>
+                around {geoLabel ?? "you"}
               </Text>
             </View>
             {nearbyQuery.isPending ? (
@@ -456,26 +529,30 @@ export default function Home() {
             ) : nearbyQuery.isError ? (
               <ErrorView message={errorMessage(nearbyQuery.error)} onRetry={() => void nearbyQuery.refetch()} />
             ) : nearby.length === 0 ? (
-              <Text style={{ fontSize: 13, color: C.textSecondary, marginBottom: 8 }}>
+              <Text style={{ fontSize: 13, color: C.textSecondary, marginBottom: 12 }}>
                 No restaurants within {radius} km yet — try a wider radius.
               </Text>
             ) : (
               nearby.slice(0, 5).map((r) => (
-                <RestaurantCard key={r.id} restaurant={r} distanceKm={r.distance_km} etaMinutes={r.eta_minutes}
-                  breakFitLabel={breakMinutes && r.break_fit ? (r.break_fit.fits ? r.break_fit.fit_label : undefined) : undefined} />
+                <RestaurantCard
+                  key={r.id}
+                  restaurant={r}
+                  distanceKm={r.distance_km}
+                  etaMinutes={r.eta_minutes}
+                />
               ))
             )}
           </>
         ) : (
           <Pressable
             onPress={() => void requestCurrentLocation()}
-            style={{ backgroundColor: C.lavender, borderRadius: 16, padding: 14, marginBottom: 8 }}
+            style={{ backgroundColor: C.lavender, borderRadius: 16, padding: 14, marginBottom: 12 }}
           >
-            <Text style={{ fontWeight: "700", color: C.primaryPurple }}>
-              {geoStatus === "locating" ? "Getting your phone location…" : "Share your location to see restaurants near you"}
+            <Text style={{ fontWeight: "800", color: C.primaryPurple }}>
+              {geoStatus === "locating" ? "Getting your location…" : "Enable location for nearby pickup times"}
             </Text>
-            <Text style={{ fontSize: 12, color: geoError ? C.danger : C.textSecondary, marginTop: 2 }}>
-              {geoError ?? "Tap here to use GPS, or pick your area from the location screen. Distances and travel times appear on each card."}
+            <Text style={{ fontSize: 12, color: geoError ? C.danger : C.textSecondary, marginTop: 3 }}>
+              {geoError ?? "Tap to detect GPS, or choose your area from the location picker."}
             </Text>
           </Pressable>
         )}
@@ -493,6 +570,55 @@ export default function Home() {
           />
         ) : (
           <>
+            {dishes.length > 0 ? (
+              <>
+                <View style={{ marginTop: 14, marginBottom: 12 }}>
+                  <SectionHeader title="Popular dishes nearby" />
+                </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 6 }}>
+                  {dishes.map((d) => (
+                    <Pressable
+                      key={d.id}
+                      onPress={() => router.push(`/restaurant/${d.restaurantId}`)}
+                      style={({ pressed }) => ({
+                        width: 172,
+                        borderWidth: 1,
+                        borderColor: C.border,
+                        borderRadius: 18,
+                        overflow: "hidden",
+                        backgroundColor: "#FFFFFF",
+                        transform: [{ scale: pressed ? 0.97 : 1 }],
+                        ...cardShadow,
+                      })}
+                    >
+                      <Image
+                        source={{ uri: dishPhoto(d.name, d.image_url) }}
+                        style={{ width: "100%", height: 112 }}
+                        resizeMode="cover"
+                      />
+                      <View style={{ padding: 11 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <VegMark veg={d.is_veg} size={13} />
+                          <Text style={{ flex: 1, fontSize: 13.5, fontWeight: "800", color: C.text }} numberOfLines={1}>
+                            {d.name}
+                          </Text>
+                        </View>
+                        <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 3 }} numberOfLines={1}>
+                          {d.restaurantName}
+                        </Text>
+                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}>
+                          <Text style={{ fontSize: 14, fontWeight: "800", color: C.text }}>{inr(d.price_paise)}</Text>
+                          <View style={{ backgroundColor: C.lavender, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 }}>
+                            <Text style={{ fontSize: 11.5, fontWeight: "800", color: C.primaryPurple }}>ADD</Text>
+                          </View>
+                        </View>
+                      </View>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </>
+            ) : null}
+
             {quickPickup.length > 0 ? (
               <>
                 <View style={{ marginTop: 22, marginBottom: 12 }}>
@@ -500,9 +626,9 @@ export default function Home() {
                 </View>
                 {quickPickup.map((r) => (
                   <View key={r.id}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: -6, zIndex: 1, paddingLeft: 4 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginBottom: 6, paddingLeft: 4 }}>
                       <Zap size={13} color={C.orange} fill={C.orange} />
-                      <Text style={{ fontSize: 12, fontWeight: "700", color: C.orange }}>
+                      <Text style={{ fontSize: 12, fontWeight: "800", color: C.orange }}>
                         Ready in ~{r.avg_pickup_minutes} min
                       </Text>
                     </View>
@@ -523,53 +649,23 @@ export default function Home() {
               </>
             ) : null}
 
-            <View style={{ marginTop: 22, marginBottom: 12 }}>
-              <SectionHeader title="Popular near you" actionLabel="See all" onAction={() => router.push("/(tabs)/explore")} />
+            <View style={{ marginTop: 14, marginBottom: 12 }}>
+              <SectionHeader title="Popular restaurants" actionLabel="See all" onAction={() => router.push("/(tabs)/explore")} />
             </View>
             {popular.map((r) => (
               <RestaurantCard key={r.id} restaurant={r} />
             ))}
 
-            {dishes.length > 0 ? (
-              <>
-                <View style={{ marginTop: 10, marginBottom: 12 }}>
-                  <SectionHeader title="Popular dishes" />
-                </View>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
-                  {dishes.map((d) => (
-                    <Pressable
-                      key={d.id}
-                      onPress={() => router.push(`/restaurant/${d.restaurantId}`)}
-                      style={{ width: 160, borderWidth: 1, borderColor: C.border, borderRadius: 16, overflow: "hidden", backgroundColor: "#FFFFFF" }}
-                    >
-                      {d.image_url ? (
-                        <Image source={{ uri: d.image_url }} style={{ width: "100%", height: 100 }} resizeMode="cover" />
-                      ) : (
-                        <View style={{ width: "100%", height: 100, backgroundColor: C.lavender, alignItems: "center", justifyContent: "center" }}>
-                          <Text style={{ fontSize: 28, fontWeight: "800", color: C.royalPurple }}>{d.name.slice(0, 1)}</Text>
-                        </View>
-                      )}
-                      <View style={{ padding: 10 }}>
-                        <Text style={{ fontSize: 13, fontWeight: "700", color: C.text }} numberOfLines={2}>{d.name}</Text>
-                        <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 2 }} numberOfLines={1}>{d.restaurantName}</Text>
-                        <Text style={{ fontSize: 13, fontWeight: "800", color: C.text, marginTop: 4 }}>{inr(d.price_paise)}</Text>
-                      </View>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-              </>
-            ) : null}
-
             {sponsored.length > 0 ? (
               <>
-                <View style={{ marginTop: 22, marginBottom: 12 }}>
+                <View style={{ marginTop: 14, marginBottom: 12 }}>
                   <SectionHeader title="Featured" />
                 </View>
                 {sponsored.map((r) => (
                   <View key={r.id}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: -6, zIndex: 1, paddingLeft: 4 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginBottom: 6, paddingLeft: 4 }}>
                       <Star size={12} color={C.orange} fill={C.orange} />
-                      <Text style={{ fontSize: 12, fontWeight: "700", color: C.orange }}>Sponsored</Text>
+                      <Text style={{ fontSize: 12, fontWeight: "800", color: C.orange }}>Sponsored</Text>
                     </View>
                     <RestaurantCard restaurant={r} />
                   </View>
@@ -580,13 +676,14 @@ export default function Home() {
             {favouriteRestaurants.length > 0 ? (
               <>
                 <View style={{ marginTop: 10, marginBottom: 12 }}>
-                  <SectionHeader title="Favourites" actionLabel="See all" onAction={() => router.push("/favourites")} />
+                  <SectionHeader title="Your favourites" actionLabel="See all" onAction={() => router.push("/favourites")} />
                 </View>
                 {favouriteRestaurants.map((r) => (
                   <RestaurantCard key={r.id} restaurant={r} />
                 ))}
               </>
             ) : null}
+
             {recentlyViewedRestaurants.length > 0 ? (
               <>
                 <View style={{ marginTop: 10, marginBottom: 12 }}>

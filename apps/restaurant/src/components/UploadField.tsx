@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { ApiError, authedApi, errMsg } from "@/lib/api";
 import { Input, Label } from "@/components/ui";
 
-type Kind = "menu" | "logo" | "cover" | "fssai" | "gallery" | "product" | "variant" | "addon" | "banner" | "offer" | "ad" | "cuisine" | "zone";
+type Kind = "menu" | "category" | "logo" | "cover" | "fssai" | "gallery" | "product" | "variant" | "addon" | "banner" | "offer" | "ad" | "cuisine" | "zone";
 
 /**
  * Drag-and-drop upload (Supabase Storage, Option A): asks the backend for a

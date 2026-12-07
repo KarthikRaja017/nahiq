@@ -229,6 +229,7 @@ class MenuCategory(Base, TimestampMixin):
     restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
     name = Column(String(255), nullable=False)
     description = Column(Text)
+    image_url = Column(String(500))
     sort_order = Column(Integer, default=0)
     is_active = Column(Boolean, default=True)
     deleted_at = Column(DateTime)

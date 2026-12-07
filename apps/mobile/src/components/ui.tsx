@@ -9,37 +9,54 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
+import { AlertCircle, Inbox } from "lucide-react-native";
 import { tokens } from "@nahiq/design-system";
 
 export const C = tokens.colors;
-export const R = { sm: 8, md: 12, lg: 16, xl: 24, full: 9999 };
+export const R = { sm: 8, md: 12, lg: 18, xl: 24, full: 9999 };
+
+export const cardShadow: ViewStyle = {
+  shadowColor: "#21133F",
+  shadowOffset: { width: 0, height: 4 },
+  shadowOpacity: 0.06,
+  shadowRadius: 12,
+  elevation: 2,
+};
 
 export const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#FFFFFF" },
+  screen: { flex: 1, backgroundColor: "#FAF8FF" },
   container: { flex: 1, paddingHorizontal: 16 },
   centered: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
-  title: { fontSize: 24, fontWeight: "800", color: C.text },
+  title: { fontSize: 25, fontWeight: "800", color: C.text, letterSpacing: -0.4 },
   subtitle: { fontSize: 14, color: C.textSecondary, lineHeight: 20 },
-  sectionTitle: { fontSize: 17, fontWeight: "700", color: C.text },
+  sectionTitle: { fontSize: 18, fontWeight: "800", color: C.text, letterSpacing: -0.2 },
   card: {
     backgroundColor: "#FFFFFF",
     borderRadius: R.lg,
     borderWidth: 1,
     borderColor: C.border,
-    padding: 14,
+    padding: 16,
+    ...cardShadow,
   },
   input: {
     borderWidth: 1,
     borderColor: C.border,
     borderRadius: R.md,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 13,
     fontSize: 15,
     color: C.text,
     backgroundColor: "#FFFFFF",
   },
   inputError: { borderColor: C.danger },
-  fieldLabel: { fontSize: 13, fontWeight: "600", color: C.text, marginBottom: 6 },
+  fieldLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: C.textSecondary,
+    textTransform: "uppercase",
+    letterSpacing: 0.6,
+    marginBottom: 6,
+  },
   fieldError: { fontSize: 12, color: C.danger, marginTop: 4 },
   divider: { height: 1, backgroundColor: C.border },
 });
@@ -58,7 +75,9 @@ export function PrimaryButton(props: {
       ? C.primaryPurple
       : variant === "orange"
         ? C.orange
-        : "transparent";
+        : variant === "outline"
+          ? "#FFFFFF"
+          : "transparent";
   return (
     <Pressable
       onPress={onPress}
@@ -72,9 +91,11 @@ export function PrimaryButton(props: {
           alignItems: "center",
           justifyContent: "center",
           borderWidth: variant === "outline" ? 1 : 0,
-          borderColor: variant === "outline" ? C.primaryPurple : "transparent",
-          opacity: disabled ? 0.55 : pressed ? 0.85 : 1,
+          borderColor: variant === "outline" ? C.border : "transparent",
+          opacity: disabled ? 0.55 : pressed ? 0.9 : 1,
+          transform: [{ scale: pressed && !disabled && !loading ? 0.98 : 1 }],
         },
+        variant === "primary" || variant === "orange" ? cardShadow : undefined,
         style,
       ]}
     >
@@ -105,14 +126,15 @@ export function Chip(props: {
   return (
     <Pressable
       onPress={props.onPress}
-      style={[
+      style={({ pressed }) => [
         {
           paddingHorizontal: 14,
           paddingVertical: 8,
           borderRadius: R.full,
           borderWidth: 1,
           borderColor: props.selected ? C.primaryPurple : C.border,
-          backgroundColor: props.selected ? C.lavender : "#FFFFFF",
+          backgroundColor: props.selected ? C.primaryPurple : "#FFFFFF",
+          transform: [{ scale: pressed ? 0.97 : 1 }],
         },
         props.style,
       ]}
@@ -120,8 +142,8 @@ export function Chip(props: {
       <Text
         style={{
           fontSize: 13,
-          fontWeight: "600",
-          color: props.selected ? C.primaryPurple : C.textSecondary,
+          fontWeight: "700",
+          color: props.selected ? "#FFFFFF" : C.textSecondary,
         }}
       >
         {props.label}
@@ -160,7 +182,20 @@ export function VegMark({ veg, size = 14 }: { veg: boolean; size?: number }) {
 export function EmptyState(props: { title: string; body: string; actionLabel?: string; onAction?: () => void }) {
   return (
     <View style={styles.centered}>
-      <Text style={{ fontSize: 17, fontWeight: "700", color: C.text, textAlign: "center" }}>{props.title}</Text>
+      <View
+        style={{
+          width: 56,
+          height: 56,
+          borderRadius: 20,
+          backgroundColor: C.lavender,
+          alignItems: "center",
+          justifyContent: "center",
+          marginBottom: 14,
+        }}
+      >
+        <Inbox size={26} color={C.primaryPurple} />
+      </View>
+      <Text style={{ fontSize: 18, fontWeight: "800", color: C.text, textAlign: "center" }}>{props.title}</Text>
       <Text style={{ fontSize: 14, color: C.textSecondary, textAlign: "center", marginTop: 8, lineHeight: 20 }}>
         {props.body}
       </Text>
@@ -174,7 +209,20 @@ export function EmptyState(props: { title: string; body: string; actionLabel?: s
 export function ErrorView(props: { message: string; onRetry?: () => void }) {
   return (
     <View style={styles.centered}>
-      <Text style={{ fontSize: 17, fontWeight: "700", color: C.text, textAlign: "center" }}>
+      <View
+        style={{
+          width: 56,
+          height: 56,
+          borderRadius: 20,
+          backgroundColor: "#FEE2E2",
+          alignItems: "center",
+          justifyContent: "center",
+          marginBottom: 14,
+        }}
+      >
+        <AlertCircle size={26} color={C.danger} />
+      </View>
+      <Text style={{ fontSize: 18, fontWeight: "800", color: C.text, textAlign: "center" }}>
         Couldn&apos;t load this
       </Text>
       <Text style={{ fontSize: 14, color: C.textSecondary, textAlign: "center", marginTop: 8, lineHeight: 20 }}>
@@ -191,7 +239,7 @@ export function LoadingView() {
   return (
     <View style={styles.centered}>
       <ActivityIndicator size="large" color={C.primaryPurple} />
-      <Text style={{ marginTop: 12, color: C.textSecondary, fontSize: 14 }}>Loading…</Text>
+      <Text style={{ marginTop: 12, color: C.textSecondary, fontSize: 14, fontWeight: "600" }}>Loading…</Text>
     </View>
   );
 }
@@ -201,8 +249,17 @@ export function SectionHeader(props: { title: string; actionLabel?: string; onAc
     <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
       <Text style={styles.sectionTitle}>{props.title}</Text>
       {props.actionLabel && props.onAction ? (
-        <Pressable onPress={props.onAction}>
-          <Text style={{ color: C.royalPurple, fontWeight: "700", fontSize: 13 }}>{props.actionLabel}</Text>
+        <Pressable
+          onPress={props.onAction}
+          style={({ pressed }) => ({
+            backgroundColor: C.lavender,
+            paddingHorizontal: 10,
+            paddingVertical: 5,
+            borderRadius: 9999,
+            opacity: pressed ? 0.8 : 1,
+          })}
+        >
+          <Text style={{ color: C.primaryPurple, fontWeight: "700", fontSize: 12 }}>{props.actionLabel} →</Text>
         </Pressable>
       ) : null}
     </View>

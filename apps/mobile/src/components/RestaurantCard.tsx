@@ -1,10 +1,11 @@
 import React from "react";
 import { Image, Pressable, Text, View } from "react-native";
-import { Heart, MapPin, Star } from "lucide-react-native";
+import { Clock, Heart, MapPin, Star, Zap } from "lucide-react-native";
 import { useRouter } from "expo-router";
 import type { Restaurant } from "@nahiq/api-client";
-import { C, R } from "./ui";
+import { C, R, cardShadow } from "./ui";
 import { usePreferences } from "../store/preferences";
+import { restaurantPhoto } from "../lib/foodImages";
 
 export function RestaurantCard({
   restaurant,
@@ -16,13 +17,9 @@ export function RestaurantCard({
 }: {
   restaurant: Restaurant;
   onPress?: () => void;
-  /** Phase 3 break-time fit line, e.g. "Ready in ~18 min — fits your 30-min break". */
   breakFitLabel?: string | null;
-  /** Server-computed distance from the customer (km) — shown when present. */
   distanceKm?: number;
-  /** Server-computed travel time from the customer (minutes). */
   etaMinutes?: number;
-  /** For route results: how far the restaurant sits off the route (km). */
   distanceFromRouteKm?: number;
 }) {
   const router = useRouter();
@@ -31,100 +28,198 @@ export function RestaurantCard({
   const restId = String(restaurant.id);
   const isFav = favourites.includes(restId);
   const open = restaurant.is_open && restaurant.accepts_orders;
+  const coverUri = restaurantPhoto(restaurant.name, restaurant.cuisines, restaurant.cover_url);
 
   return (
     <Pressable
       onPress={onPress ?? (() => router.push(`/restaurant/${restaurant.id}`))}
-      style={{
+      style={({ pressed }) => ({
         backgroundColor: "#FFFFFF",
         borderRadius: R.lg,
         borderWidth: 1,
         borderColor: C.border,
         overflow: "hidden",
-        marginBottom: 14,
-      }}
+        marginBottom: 16,
+        transform: [{ scale: pressed ? 0.985 : 1 }],
+        ...cardShadow,
+      })}
     >
-      {restaurant.cover_url ? (
-        <Image source={{ uri: restaurant.cover_url }} style={{ width: "100%", height: 150 }} resizeMode="cover" />
-      ) : (
-        <View style={{ width: "100%", height: 120, backgroundColor: C.lavender, alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ fontSize: 28, fontWeight: "800", color: C.royalPurple }}>
-            {restaurant.name.slice(0, 1)}
+      <View style={{ position: "relative" }}>
+        <Image source={{ uri: coverUri }} style={{ width: "100%", height: 176 }} resizeMode="cover" />
+        {/* Bottom scrim for crisp contrast on overlaid badges */}
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 62,
+            backgroundColor: "rgba(21, 11, 42, 0.45)",
+          }}
+        />
+
+        {/* Top-left badges */}
+        <View style={{ position: "absolute", top: 12, left: 12, flexDirection: "row", gap: 6 }}>
+          {restaurant.sponsored ? (
+            <View
+              style={{
+                backgroundColor: C.orange,
+                borderRadius: 9999,
+                paddingHorizontal: 10,
+                paddingVertical: 4,
+              }}
+            >
+              <Text style={{ color: "#FFFFFF", fontSize: 10.5, fontWeight: "800", letterSpacing: 0.4 }}>
+                SPONSORED
+              </Text>
+            </View>
+          ) : null}
+          {restaurant.is_veg ? (
+            <View
+              style={{
+                backgroundColor: "rgba(21, 128, 61, 0.92)",
+                borderRadius: 9999,
+                paddingHorizontal: 9,
+                paddingVertical: 4,
+              }}
+            >
+              <Text style={{ color: "#FFFFFF", fontSize: 10.5, fontWeight: "800" }}>PURE VEG</Text>
+            </View>
+          ) : null}
+        </View>
+
+        {/* Heart button */}
+        <Pressable
+          onPress={() => toggleFavourite(restId)}
+          hitSlop={8}
+          accessibilityLabel={isFav ? "Remove from favourites" : "Save to favourites"}
+          style={{
+            position: "absolute",
+            top: 12,
+            right: 12,
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            backgroundColor: "rgba(255,255,255,0.94)",
+            alignItems: "center",
+            justifyContent: "center",
+            ...cardShadow,
+          }}
+        >
+          <Heart size={18} color={isFav ? C.orange : C.text} fill={isFav ? C.orange : "transparent"} />
+        </Pressable>
+
+        {/* Bottom-left quick pickup pill */}
+        <View
+          style={{
+            position: "absolute",
+            bottom: 12,
+            left: 12,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 5,
+            backgroundColor: "rgba(255,255,255,0.95)",
+            borderRadius: 9999,
+            paddingHorizontal: 10,
+            paddingVertical: 5,
+          }}
+        >
+          <Clock size={12} color={C.primaryPurple} />
+          <Text style={{ fontSize: 11.5, fontWeight: "800", color: C.primaryPurple }}>
+            {restaurant.avg_pickup_minutes != null ? `${restaurant.avg_pickup_minutes} min pickup` : "Quick pickup"}
           </Text>
         </View>
-      )}
-      {restaurant.sponsored ? (
-        <View style={{ position: "absolute", top: 10, left: 10, backgroundColor: C.orange, borderRadius: 9999, paddingHorizontal: 9, paddingVertical: 4 }}>
-          <Text style={{ color: "#FFFFFF", fontSize: 11, fontWeight: "800" }}>Sponsored</Text>
-        </View>
-      ) : null}
-      <View style={{ padding: 14 }}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
-          <View style={{ flex: 1, paddingRight: 8 }}>
-            <Text style={{ fontSize: 16, fontWeight: "700", color: C.text }} numberOfLines={1}>
-              {restaurant.name}
+
+        {/* Bottom-right Swiggy/Zomato style rating badge */}
+        {restaurant.rating != null && restaurant.rating > 0 ? (
+          <View
+            style={{
+              position: "absolute",
+              bottom: 12,
+              right: 12,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              backgroundColor: "#15803D",
+              borderRadius: 10,
+              paddingHorizontal: 8,
+              paddingVertical: 4,
+            }}
+          >
+            <Text style={{ fontSize: 12.5, fontWeight: "800", color: "#FFFFFF" }}>
+              {restaurant.rating.toFixed(1)}
             </Text>
-            <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 3 }} numberOfLines={1}>
-              {restaurant.cuisines.join(" • ") || "Restaurant"}
+            <Star size={11} color="#FFFFFF" fill="#FFFFFF" />
+          </View>
+        ) : null}
+      </View>
+
+      <View style={{ padding: 14 }}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <Text style={{ flex: 1, fontSize: 17, fontWeight: "800", color: C.text, letterSpacing: -0.2 }} numberOfLines={1}>
+            {restaurant.name}
+          </Text>
+          <View
+            style={{
+              backgroundColor: open ? "#ECFDF5" : "#FEF2F2",
+              borderRadius: 9999,
+              paddingHorizontal: 9,
+              paddingVertical: 3,
+            }}
+          >
+            <Text style={{ fontSize: 11, fontWeight: "800", color: open ? C.success : C.danger }}>
+              {open ? "Open" : "Closed"}
             </Text>
           </View>
-          <Pressable
-            onPress={() => toggleFavourite(restId)}
-            hitSlop={8}
-            accessibilityLabel={isFav ? "Remove from favourites" : "Save to favourites"}
-          >
-            <Heart size={20} color={isFav ? C.orange : C.textSecondary} fill={isFav ? C.orange : "transparent"} />
-          </Pressable>
         </View>
+
+        <Text style={{ fontSize: 13.5, color: C.textSecondary, marginTop: 3, fontWeight: "500" }} numberOfLines={1}>
+          {restaurant.cuisines.join(" · ") || "Restaurant"}
+        </Text>
+
         <View style={{ flexDirection: "row", alignItems: "center", marginTop: 10, gap: 12, flexWrap: "wrap" }}>
-          {restaurant.rating != null ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-              <Star size={14} color={C.orange} fill={C.orange} />
-              <Text style={{ fontSize: 13, fontWeight: "700", color: C.text }}>{restaurant.rating.toFixed(1)}</Text>
-            </View>
-          ) : null}
           {restaurant.area ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-              <MapPin size={14} color={C.textSecondary} />
-              <Text style={{ fontSize: 13, color: C.textSecondary }}>{restaurant.area}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <MapPin size={13} color={C.textSecondary} />
+              <Text style={{ fontSize: 12.5, fontWeight: "600", color: C.textSecondary }}>{restaurant.area}</Text>
             </View>
-          ) : null}
-          {restaurant.avg_pickup_minutes != null ? (
-            <Text style={{ fontSize: 13, color: C.textSecondary }}>
-              Pickup in ~{restaurant.avg_pickup_minutes} min
-            </Text>
           ) : null}
           {distanceKm != null ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-              <MapPin size={14} color={C.primaryPurple} />
-              <Text style={{ fontSize: 13, fontWeight: "700", color: C.primaryPurple }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <Zap size={13} color={C.orange} />
+              <Text style={{ fontSize: 12.5, fontWeight: "700", color: C.text }}>
                 {distanceKm < 1 ? `${Math.round(distanceKm * 1000)} m` : `${distanceKm.toFixed(1)} km`}
-                {etaMinutes != null ? ` • ~${etaMinutes} min away` : ""}
+                {etaMinutes != null ? ` · ~${etaMinutes} min` : ""}
               </Text>
             </View>
           ) : null}
           {distanceFromRouteKm != null ? (
-            <Text style={{ fontSize: 13, color: C.textSecondary }}>
-              {distanceFromRouteKm < 0.1 ? "Right on your route" : `${distanceFromRouteKm.toFixed(1)} km off your route`}
+            <Text style={{ fontSize: 12.5, fontWeight: "600", color: C.textSecondary }}>
+              {distanceFromRouteKm < 0.1 ? "Right on your route" : `${distanceFromRouteKm.toFixed(1)} km off route`}
+            </Text>
+          ) : null}
+          {restaurant.min_price_paise != null ? (
+            <Text style={{ fontSize: 12.5, fontWeight: "700", color: C.primaryPurple }}>
+              Starts ₹{Math.round(restaurant.min_price_paise / 100)}
             </Text>
           ) : null}
         </View>
+
         {breakFitLabel ? (
-          <Text style={{ fontSize: 13, fontWeight: "700", color: C.success, marginTop: 10 }} numberOfLines={2}>
-            {breakFitLabel}
-          </Text>
-        ) : null}
-        <View style={{ marginTop: 10 }}>
-          <Text
+          <View
             style={{
-              fontSize: 12,
-              fontWeight: "700",
-              color: open ? C.success : C.danger,
+              marginTop: 10,
+              backgroundColor: "#ECFDF5",
+              borderRadius: 10,
+              paddingHorizontal: 10,
+              paddingVertical: 6,
             }}
           >
-            {open ? "Open — accepting pickup orders" : "Currently closed"}
-          </Text>
-        </View>
+            <Text style={{ fontSize: 12, fontWeight: "700", color: C.success }} numberOfLines={2}>
+              {breakFitLabel}
+            </Text>
+          </View>
+        ) : null}
       </View>
     </Pressable>
   );

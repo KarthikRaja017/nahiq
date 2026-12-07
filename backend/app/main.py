@@ -13,7 +13,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.core.config import settings
-from app.core.database import Base, SessionLocal, engine
+from app.core.database import Base, SessionLocal, engine, sync_sqlite_schema
 from app.core.rate_limit import limiter
 from app.routers import (admin, advertising, analytics, auth, carts, coupons,
                          customers, customisations, discovery, group_orders,
@@ -44,6 +44,7 @@ def _check_production_guards() -> None:
 async def lifespan(app: FastAPI):
     _check_production_guards()
     Base.metadata.create_all(bind=engine)
+    sync_sqlite_schema(engine)
     db = SessionLocal()
     try:
         ensure_plans(db)

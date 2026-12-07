@@ -10,8 +10,9 @@ import { useCart } from "../../src/store/cart";
 import { useLocation } from "../../src/store/location";
 import { usePreferences } from "../../src/store/preferences";
 import { CustomiseSheet, type CustomisedSelection } from "../../src/components/CustomiseSheet";
-import { C, Chip, EmptyState, ErrorView, LoadingView, PrimaryButton, VegMark, styles } from "../../src/components/ui";
+import { C, Chip, EmptyState, ErrorView, LoadingView, PrimaryButton, VegMark, cardShadow, styles } from "../../src/components/ui";
 import { inr } from "../../src/lib/format";
+import { cuisinePhoto, dishPhoto, restaurantPhoto } from "../../src/lib/foodImages";
 
 export default function RestaurantDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -171,12 +172,13 @@ export default function RestaurantDetail() {
         .map((c) => ({
           key: String(c.id),
           label: c.name,
+          imageUrl: c.image_url ?? null,
           items: (c.items ?? []).map(normalizeItem),
         }))
         .filter((c) => c.items.length > 0);
       const uncat = (menuResp.uncategorised ?? []).map(normalizeItem);
       if (uncat.length > 0) {
-        cats.push({ key: "menu", label: "Menu", items: uncat });
+        cats.push({ key: "menu", label: "Menu", imageUrl: null, items: uncat });
       }
       return {
         menu: cats.flatMap((c) => c.items),
@@ -197,6 +199,7 @@ export default function RestaurantDetail() {
       categories: [...seen.entries()].map(([key, items]) => ({
         key,
         label: key === "menu" ? "Menu" : `Category ${key.slice(0, 6)}`,
+        imageUrl: null,
         items,
       })),
     };
@@ -271,15 +274,42 @@ export default function RestaurantDetail() {
   const capacity = capacityQuery.data;
 
   return (
-    <View style={{ flex: 1, backgroundColor: "#FFFFFF" }}>
+    <View style={{ flex: 1, backgroundColor: "#FAF8FF" }}>
       <ScrollView style={{ flex: 1 }}>
-        {restaurant.cover_url ? (
-          <Image source={{ uri: restaurant.cover_url }} style={{ width: "100%", height: 200 }} resizeMode="cover" />
-        ) : (
-          <View style={{ width: "100%", height: 140, backgroundColor: C.lavender, alignItems: "center", justifyContent: "center" }}>
-            <Text style={{ fontSize: 40, fontWeight: "800", color: C.royalPurple }}>{restaurant.name.slice(0, 1)}</Text>
-          </View>
-        )}
+        <View style={{ position: "relative" }}>
+          <Image
+            source={{ uri: restaurantPhoto(restaurant.name, restaurant.cuisines, restaurant.cover_url) }}
+            style={{ width: "100%", height: 220 }}
+            resizeMode="cover"
+          />
+          <View
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 70,
+              backgroundColor: "rgba(21, 11, 42, 0.5)",
+            }}
+          />
+          {restaurant.logo_url ? (
+            <Image
+              source={{ uri: restaurant.logo_url }}
+              style={{
+                position: "absolute",
+                bottom: 14,
+                left: 16,
+                width: 56,
+                height: 56,
+                borderRadius: 16,
+                borderWidth: 2,
+                borderColor: "#FFFFFF",
+                backgroundColor: "#FFFFFF",
+              }}
+              resizeMode="cover"
+            />
+          ) : null}
+        </View>
         <View style={{ padding: 16 }}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
             <Text style={{ fontSize: 22, fontWeight: "800", color: C.text, flex: 1 }}>{restaurant.name}</Text>
@@ -419,18 +449,15 @@ export default function RestaurantDetail() {
                     key={item.id}
                     onPress={() => open && setCustomising(effectiveItem(item))}
                     disabled={!open}
-                    style={{ width: 150, borderWidth: 1, borderColor: C.border, borderRadius: 16, overflow: "hidden", backgroundColor: "#FFFFFF" }}
+                    style={{ width: 160, borderWidth: 1, borderColor: C.border, borderRadius: 18, overflow: "hidden", backgroundColor: "#FFFFFF", ...cardShadow }}
                   >
-                    {item.image_url ? (
-                      <Image source={{ uri: item.image_url }} style={{ width: "100%", height: 90 }} resizeMode="cover" />
-                    ) : (
-                      <View style={{ width: "100%", height: 90, backgroundColor: C.lavender, alignItems: "center", justifyContent: "center" }}>
-                        <Text style={{ fontSize: 26, fontWeight: "800", color: C.royalPurple }}>{item.name.slice(0, 1)}</Text>
-                      </View>
-                    )}
+                    <Image source={{ uri: dishPhoto(item.name, item.image_url) }} style={{ width: "100%", height: 100 }} resizeMode="cover" />
                     <View style={{ padding: 10 }}>
-                      <Text style={{ fontSize: 13, fontWeight: "700", color: C.text }} numberOfLines={2}>{item.name}</Text>
-                      <Text style={{ fontSize: 13, fontWeight: "800", color: C.text, marginTop: 4 }}>{inr(item.price_paise)}</Text>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <VegMark veg={item.is_veg} size={12} />
+                        <Text style={{ flex: 1, fontSize: 13.5, fontWeight: "700", color: C.text }} numberOfLines={1}>{item.name}</Text>
+                      </View>
+                      <Text style={{ fontSize: 13.5, fontWeight: "800", color: C.primaryPurple, marginTop: 6 }}>{inr(item.price_paise)}</Text>
                     </View>
                   </Pressable>
                 ))}
@@ -438,7 +465,7 @@ export default function RestaurantDetail() {
             </>
           ) : null}
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderColor: C.border, borderRadius: 12, paddingHorizontal: 12, marginTop: 18 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderColor: C.border, backgroundColor: "#FFFFFF", borderRadius: 14, paddingHorizontal: 14, marginTop: 18 }}>
             <TextInput
               style={{ flex: 1, paddingVertical: 11, fontSize: 15, color: C.text }}
               value={menuQuery}
@@ -447,10 +474,34 @@ export default function RestaurantDetail() {
               placeholderTextColor={C.textSecondary}
             />
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 12 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingVertical: 14, alignItems: "center" }}>
             <Chip label="All" selected={category === null} onPress={() => setCategory(null)} />
             {categories.map((c) => (
-              <Chip key={c.key} label={c.label} selected={category === c.key} onPress={() => setCategory(c.key)} />
+              <Pressable
+                key={c.key}
+                onPress={() => setCategory(c.key)}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 7,
+                  paddingRight: 12,
+                  paddingLeft: 5,
+                  paddingVertical: 5,
+                  borderRadius: 9999,
+                  borderWidth: 1,
+                  borderColor: category === c.key ? C.primaryPurple : C.border,
+                  backgroundColor: category === c.key ? C.primaryPurple : "#FFFFFF",
+                }}
+              >
+                <Image
+                  source={{ uri: cuisinePhoto(c.label, c.imageUrl) }}
+                  style={{ width: 26, height: 26, borderRadius: 13 }}
+                  resizeMode="cover"
+                />
+                <Text style={{ fontSize: 13, fontWeight: "700", color: category === c.key ? "#FFFFFF" : C.text }}>
+                  {c.label}
+                </Text>
+              </Pressable>
             ))}
             <Chip label="Veg only" selected={vegOnly} onPress={() => setVegOnly(!vegOnly)} />
           </ScrollView>
@@ -460,35 +511,33 @@ export default function RestaurantDetail() {
           ) : (
             visibleItems.map((item) => (
               <Pressable key={item.id} onPress={() => open && setCustomising(effectiveItem(item))} disabled={!open}>
-                <View style={[styles.card, { marginBottom: 10, flexDirection: "row", gap: 12 }]}>
+                <View style={[styles.card, { marginBottom: 12, flexDirection: "row", gap: 12, alignItems: "center" }]}>
                   <View style={{ flex: 1 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                       <VegMark veg={item.is_veg} />
-                      <Text style={{ fontSize: 15, fontWeight: "700", color: C.text, flex: 1 }}>{item.name}</Text>
+                      <Text style={{ fontSize: 15.5, fontWeight: "800", color: C.text, flex: 1 }}>{item.name}</Text>
                     </View>
                     {item.description ? (
                       <Text style={{ fontSize: 13, color: C.textSecondary, marginTop: 4, lineHeight: 18 }} numberOfLines={2}>
                         {item.description}
                       </Text>
                     ) : null}
-                    <Text style={{ fontSize: 14, fontWeight: "700", color: C.text, marginTop: 6 }}>{inr(item.price_paise)}</Text>
+                    <Text style={{ fontSize: 14.5, fontWeight: "800", color: C.text, marginTop: 8 }}>{inr(item.price_paise)}</Text>
                     {item.prep_minutes != null ? (
                       <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 2 }}>~{item.prep_minutes} min prep</Text>
                     ) : null}
                   </View>
-                  <View style={{ alignItems: "flex-end", justifyContent: "space-between" }}>
-                    {item.image_url ? (
-                      <Image source={{ uri: item.image_url }} style={{ width: 72, height: 72, borderRadius: 12 }} resizeMode="cover" />
-                    ) : null}
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 8 }}>
+                  <View style={{ alignItems: "center", gap: 8 }}>
+                    <Image source={{ uri: dishPhoto(item.name, item.image_url) }} style={{ width: 88, height: 88, borderRadius: 14 }} resizeMode="cover" />
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                       <Pressable onPress={() => void toggleFavItem(item)} hitSlop={8} accessibilityLabel={favItemIds.has(String(item.id)) ? "Remove dish from favourites" : "Save dish to favourites"}>
-                        <Heart size={20} color={favItemIds.has(String(item.id)) ? C.orange : C.textSecondary} fill={favItemIds.has(String(item.id)) ? C.orange : "transparent"} />
+                        <Heart size={18} color={favItemIds.has(String(item.id)) ? C.orange : C.textSecondary} fill={favItemIds.has(String(item.id)) ? C.orange : "transparent"} />
                       </Pressable>
                       <PrimaryButton
-                        label={open ? "Add" : "Closed"}
+                        label={open ? "ADD" : "Closed"}
                         disabled={!open}
                         onPress={() => setCustomising(effectiveItem(item))}
-                        style={{ paddingVertical: 8, paddingHorizontal: 16 }}
+                        style={{ paddingVertical: 6, paddingHorizontal: 16, borderRadius: 10 }}
                       />
                     </View>
                   </View>

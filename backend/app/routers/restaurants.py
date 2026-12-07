@@ -19,16 +19,17 @@ from app.core.database import get_db
 from app.core.deps import (can_access_restaurant, forbid_limited_restaurant_staff,
                            get_current_user, is_restaurant_member,
                            kam_mapped_ids, log_audit, require_restaurant_access, utcnow)
-from app.models import (City, ItemAddon, ItemCustomisationGroup, ItemVariant,
+from app.models import (City, ImageAsset, ItemAddon, ItemCustomisationGroup, ItemVariant,
                         KAMRestaurantMapping, MenuCategory, MenuItem, Restaurant,
                         RestaurantHour, RestaurantOutlet, RestaurantUser, SlotCapacity,
                         User)
 from app.schemas import (AddonCreate, AddonUpdate, AvailabilityPatch,
                          CustomisationGroupCreate, CustomisationGroupUpdate,
-                         FssaiRenewalIn, MenuItemCreate, MenuItemUpdate, OutletCreate,
+                         FssaiRenewalIn, MenuCategoryCreate, MenuCategoryUpdate,
+                         MenuItemCreate, MenuItemUpdate, OutletCreate,
                          RestaurantCreate, RestaurantHoursPut,
                          RestaurantStaffAddIn, RestaurantStaffInviteIn,
-                         RestaurantStaffUpdate, RestaurantVerifyIn,
+                         RestaurantStaffUpdate, RestaurantUpdate, RestaurantVerifyIn,
                          VariantCreate, VariantUpdate)
 from app.serializers import menu_item_out, restaurant_out
 from app.services import geo_service
@@ -68,6 +69,10 @@ def _with_open_state(db: Session, r: Restaurant) -> dict:
     cheapest = (db.query(_MenuItem.price_paise)
                 .filter_by(restaurant_id=r.id, is_available=True)
                 .order_by(_MenuItem.price_paise).first())
+    logo_asset = (db.query(ImageAsset)
+                  .filter_by(owner_type="restaurant", owner_id=str(r.id), kind="logo")
+                  .order_by(ImageAsset.id.desc())
+                  .first())
     d = restaurant_out(r)
     d.update({
         "is_open": open_now,
@@ -75,6 +80,7 @@ def _with_open_state(db: Session, r: Restaurant) -> dict:
                                and open_now and not fssai_expired(r)),
         "cuisines": [c.strip() for c in (r.cuisine_type or "").split(",") if c.strip()],
         "cover_url": r.image_url,
+        "logo_url": logo_asset.url if logo_asset and logo_asset.is_public else None,
         "avg_pickup_minutes": r.avg_prep_time_minutes,
         # Cheapest available dish — drives the "Price: low to high" sort.
         "min_price_paise": cheapest[0] if cheapest else None,
@@ -157,6 +163,23 @@ def get_restaurant(rid: int, db: Session = Depends(get_db)):
                                 for ov in db.query(_Override).filter_by(outlet_id=o["id"]).all()]
     d.update(_with_open_state(db, r))
     return d
+
+
+@router.patch("/restaurants/{rid}")
+def update_restaurant(rid: int, data: RestaurantUpdate, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
+    """Update restaurant cover image, description, cuisines, prep time, or veg flag."""
+    require_restaurant_access(rid, user, db)
+    r = db.get(Restaurant, rid)
+    if not r or r.deleted_at:
+        raise HTTPException(status_code=404, detail="Restaurant not found")
+    for k, v in data.model_dump(exclude_unset=True).items():
+        setattr(r, k, v)
+    log_audit(db, user.id, "restaurant.update", "restaurant", rid,
+              data.model_dump(exclude_unset=True))
+    db.commit()
+    db.refresh(r)
+    return _with_open_state(db, r)
 
 
 def _resolve_city(db: Session, city_name: str | None) -> City | None:
@@ -409,11 +432,60 @@ def get_menu(rid: int, db: Session = Depends(get_db)):
     r = db.get(Restaurant, rid)
     if not r:
         raise HTTPException(status_code=404, detail="Restaurant not found")
-    cats = db.query(MenuCategory).filter_by(restaurant_id=rid).order_by(MenuCategory.sort_order).all()
+    cats = (db.query(MenuCategory)
+            .filter_by(restaurant_id=rid)
+            .filter(MenuCategory.deleted_at.is_(None))
+            .order_by(MenuCategory.sort_order, MenuCategory.id)
+            .all())
     items = db.query(MenuItem).filter_by(restaurant_id=rid).filter(MenuItem.deleted_at.is_(None)).all()
     return {"restaurant_id": rid,
-            "categories": [{"id": c.id, "name": c.name, "items": [menu_item_out(i) for i in items if i.category_id == c.id]} for c in cats],
+            "categories": [{"id": c.id, "name": c.name, "description": c.description,
+                            "image_url": c.image_url, "sort_order": c.sort_order,
+                            "items": [menu_item_out(i) for i in items if i.category_id == c.id]} for c in cats],
             "uncategorised": [menu_item_out(i) for i in items if i.category_id is None]}
+
+
+@router.post("/restaurants/{rid}/categories", status_code=201)
+def create_menu_category(rid: int, data: MenuCategoryCreate, user: User = Depends(get_current_user),
+                         db: Session = Depends(get_db)):
+    require_restaurant_access(rid, user, db)
+    r = db.get(Restaurant, rid)
+    if not r:
+        raise HTTPException(status_code=404, detail="Restaurant not found")
+    c = MenuCategory(restaurant_id=rid, **data.model_dump())
+    db.add(c)
+    db.commit()
+    db.refresh(c)
+    return {"id": c.id, "restaurant_id": c.restaurant_id, "name": c.name,
+            "description": c.description, "image_url": c.image_url, "sort_order": c.sort_order}
+
+
+@router.patch("/menu-categories/{cid}")
+def update_menu_category(cid: int, data: MenuCategoryUpdate, user: User = Depends(get_current_user),
+                         db: Session = Depends(get_db)):
+    c = db.get(MenuCategory, cid)
+    if not c or c.deleted_at:
+        raise HTTPException(status_code=404, detail="Category not found")
+    require_restaurant_access(c.restaurant_id, user, db)
+    for k, v in data.model_dump(exclude_unset=True).items():
+        setattr(c, k, v)
+    db.commit()
+    db.refresh(c)
+    return {"id": c.id, "restaurant_id": c.restaurant_id, "name": c.name,
+            "description": c.description, "image_url": c.image_url, "sort_order": c.sort_order}
+
+
+@router.delete("/menu-categories/{cid}")
+def delete_menu_category(cid: int, user: User = Depends(get_current_user),
+                         db: Session = Depends(get_db)):
+    c = db.get(MenuCategory, cid)
+    if not c or c.deleted_at:
+        raise HTTPException(status_code=404, detail="Category not found")
+    require_restaurant_access(c.restaurant_id, user, db)
+    c.deleted_at = utcnow()
+    c.is_active = False
+    db.commit()
+    return {"deleted": True, "id": cid}
 
 
 @router.post("/restaurants/{rid}/menu-items", status_code=201)
