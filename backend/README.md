@@ -79,7 +79,9 @@ python -m pytest -q        # 32 tests, isolated SQLite DB (fresh per module)
 | `ENVIRONMENT` | `development` | `production` disables `/seed` and `/payments/{id}/simulate-paid` |
 | `OTP_DEMO_MODE` | `true` | Demo OTP returned in response; `false` = no code returned |
 | `GST_RATE` | `0.05` | GST applied server-side on every order |
-| `PAYMENT_WEBHOOK_SECRET` | `dev-webhook-secret` | HMAC-SHA256 secret for payment webhooks |
+| `PAYMENT_WEBHOOK_SECRET` | `dev-webhook-secret` | HMAC secret for the generic/simulated webhook |
+| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET` | — | Owner's Razorpay keys (test first); unset = demo in dev, 503 in production. See docs/razorpay-setup.md |
+| `RAZORPAY_FEE_PERCENT` / `RAZORPAY_FEE_GST_PERCENT` | `2` / `18` | Settlement fee + GST-on-fee deducted from restaurant payouts |
 | `SUPABASE_JWT_SECRET` | — | See "Supabase JWT" below |
 | `SUPABASE_URL` | — | Supabase project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | — | **Server only, never on the client.** Used by `POST /uploads/sign` to mint Supabase Storage signed upload URLs (Option A). Unset → uploads answer 503 and the frontends fall back to a URL input. |
@@ -183,34 +185,43 @@ Supabase-issued JWTs instead:
   the flow can be tested; in production it is delivered by SMS/push and
   that field is removed.
 
-## Payments
+## Payments — Razorpay + restaurant settlements
+
+Owner setup (account, KYC, test/live keys, webhook): **docs/razorpay-setup.md**.
+Money flow: customer UPI/online payments land in the **platform owner's**
+Razorpay account; each capture writes a settlement-ledger row
+(`restaurant_settlements`, migration 017) of what the restaurant is owed —
+gross − gateway fee (default 2%, `RAZORPAY_FEE_PERCENT`) − GST on the fee
+(default 18%, `RAZORPAY_FEE_GST_PERCENT`). The owner pays restaurants
+manually (bank/NEFT/UPI) and marks rows PAID with the payout reference in
+the admin app, until Razorpay Route is adopted.
 
 - `payment_status` on orders is separate from order status:
   `PENDING / AUTHORIZED / PAID / FAILED / REFUND_PENDING / PARTIALLY_REFUNDED / REFUNDED`.
-- `POST /api/v1/payments/webhook` — HMAC-SHA256 over the raw body,
-  header `X-Webhook-Signature`, secret `PAYMENT_WEBHOOK_SECRET`;
-  idempotent by provider `event_id` (stored in `payment_transactions`).
-- `POST /api/v1/payments/{order_id}/simulate-paid` — **dev only**
-  (`ENVIRONMENT=development`), marks an order PAID with
-  `provider="simulated"`.
+  PAID is set only on a verified signature, never on client say-so.
+- `GET /api/v1/payments/methods` — what checkout will do now
+  (razorpay / demo-simulated / not configured), for honest UI labels.
+- `POST /api/v1/payments/create-checkout` — Razorpay Order via the
+  official SDK, amount = server-computed `order.total_paise`, INR,
+  receipt = order id. Keys only from env (`RAZORPAY_KEY_ID/SECRET`);
+  absent = 503 "payments not configured", except the labelled
+  simulated demo path in local dev.
+- `POST /api/v1/payments/verify` — checkout signature:
+  HMAC-SHA256(`razorpay_order_id|razorpay_payment_id`, KEY_SECRET).
+- `POST /api/v1/payments/webhook` — Razorpay webhook:
+  `X-Razorpay-Signature` = HMAC-SHA256(raw body, WEBHOOK_SECRET);
+  handles `payment.captured` / `order.paid` / `payment.authorized` /
+  `payment.failed`, idempotent by event id (one PAID transition, one
+  settlement row, even when verify + webhook both fire). The legacy
+  generic/Cashfree signed payloads still work.
+- Settlements: `GET /api/v1/admin/settlements` +
+  `/admin/settlements/summary` + `POST /admin/settlements/{id}/mark-paid`
+  (super_admin only); `GET /api/v1/settlements/me` (shop owner, own
+  restaurants only). A full refund before payout reverses the row.
+- `POST /api/v1/payments/{order_id}/simulate-paid` — **dev only** demo
+  payment (`provider="simulated"`, demo settlement row, no real money).
 - `POST /api/v1/refunds` (admin/restaurant) — creates a refund, moves the
   order `REFUND_PENDING → REFUNDED` (full) or `PARTIALLY_REFUNDED`.
-
-### Plugging in Razorpay / Cashfree (no code change to the order flow)
-
-Both use the same webhook handler; only the signature check differs:
-- **Razorpay**: verify `X-Razorpay-Signature` = HMAC-SHA256 of
-  `order_id|payment_id` with the Razorpay webhook secret; set
-  `provider="razorpay"` in the webhook payload. Create the Razorpay order
-  server-side (amount = `order.total_paise`) before returning the checkout
-  payload to the app.
-- **Cashfree**: verify `x-webhook-signature` = HMAC-SHA256 of
-  `timestamp + raw_body` with the Cashfree webhook secret;
-  `provider="cashfree"`. Create the Cashfree order server-side the same way.
-- The webhook maps `payment.captured`/`payment.paid` → `PAID`,
-  `payment.failed` → `FAILED`, `payment.refunded` → `REFUNDED`.
-- No live Razorpay/Cashfree account exists yet — those need Karthik's keys
-  and account eligibility/approval.
 
 ## Seed
 

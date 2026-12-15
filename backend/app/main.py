@@ -18,7 +18,7 @@ from app.core.rate_limit import limiter
 from app.routers import (admin, advertising, analytics, auth, carts, coupons,
                          customers, customisations, discovery, group_orders,
                          images, integrations, loyalty, marketing, notifications, offers, orders, outlets, payments,
-                         pickup, recommendations, restaurants, reports, reviews, seed,
+                         pickup, recommendations, restaurants, reports, reviews, seed, settlements,
                          subscriptions, uploads, waitlist, zones)
 from app.services.advertising import ensure_ad_packages
 from app.services.seed_service import ensure_plans
@@ -88,6 +88,7 @@ app.include_router(waitlist.router, prefix="/api/v1")
 app.include_router(pickup.router, prefix="/api/v1")
 app.include_router(orders.router, prefix="/api/v1")
 app.include_router(payments.router, prefix="/api/v1")
+app.include_router(settlements.router, prefix="/api/v1")
 app.include_router(subscriptions.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(analytics.router, prefix="/api/v1")
