@@ -1,8 +1,10 @@
 """Settlement ledger APIs.
 
 Admin (super_admin = platform owner, the only role that pays out):
-  GET  /admin/settlements?status=&restaurant_id=
-  GET  /admin/settlements/summary          per-restaurant payable totals
+  GET  /admin/settlements?status=&restaurant_id=&week_start=YYYY-MM-DD
+  GET  /admin/settlements/summary          per-restaurant payable totals,
+                                            grouped by settlement week
+                                            (weekly cycle, Mon-Sun IST)
   POST /admin/settlements/{id}/mark-paid   {payout_reference, paid_at?, notes?}
 
 Restaurant (shop owner, own restaurants only; limited staff refused):
@@ -11,7 +13,7 @@ Restaurant (shop owner, own restaurants only; limited staff refused):
 Scope is enforced server-side via visible_restaurant_ids — a shop owner
 asking for another restaurant's settlements gets 403, never data.
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -42,19 +44,32 @@ def _rows(db: Session, restaurant_ids: set[int] | None = None,
 @router.get("/admin/settlements")
 def admin_list_settlements(status: str | None = None,
                            restaurant_id: int | None = None,
+                           week_start: str | None = None,
                            user: User = Depends(require_super_admin),
                            db: Session = Depends(get_db)):
     rows = _rows(db, {restaurant_id} if restaurant_id else None, status)
+    if week_start:
+        try:
+            wanted = date.fromisoformat(week_start)
+        except ValueError:
+            raise HTTPException(status_code=400,
+                                detail="week_start must be YYYY-MM-DD")
+        rows = [r for r in rows if r.created_at
+                and svc.week_start_for(r.created_at) == wanted]
     names = svc.restaurant_names(db, rows)
     return {"settlements": [svc.settlement_dict(r, names.get(r.restaurant_id))
                             for r in rows],
-            "summary": svc.summarise(rows)}
+            "summary": svc.summarise(rows),
+            "settlement_cycle": svc.settlement_cycle(),
+            "current_week": svc.current_week()}
 
 
 @router.get("/admin/settlements/summary")
 def admin_settlements_summary(user: User = Depends(require_super_admin),
                               db: Session = Depends(get_db)):
-    """Per-restaurant payable totals for the admin settlements view."""
+    """Per-restaurant payable totals for the admin settlements view,
+    with each restaurant's payables grouped by settlement week and a
+    due-this-week total (weekly cycle: current + earlier unpaid)."""
     rows = _rows(db)
     names = svc.restaurant_names(db, rows)
     by_restaurant: dict[int, list[RestaurantSettlement]] = {}
@@ -66,10 +81,14 @@ def admin_settlements_summary(user: User = Depends(require_super_admin),
             "restaurant_id": rid,
             "restaurant_name": names.get(rid) or f"Restaurant #{rid}",
             **svc.summarise(rrows),
+            "weeks": svc.group_by_week(rrows),
         })
-    # Most owed first — that's the owner's payout queue.
-    restaurants.sort(key=lambda x: x["pending_paise"], reverse=True)
-    return {"restaurants": restaurants, "summary": svc.summarise(rows)}
+    # Most due this week first — that's the owner's weekly payout queue.
+    restaurants.sort(key=lambda x: x["due_this_week_paise"], reverse=True)
+    return {"restaurants": restaurants, "summary": svc.summarise(rows),
+            "settlement_cycle": svc.settlement_cycle(),
+            "current_week": svc.current_week(),
+            "weeks": svc.group_by_week(rows)}
 
 
 @router.post("/admin/settlements/{settlement_id}/mark-paid")
@@ -137,6 +156,8 @@ def my_settlements(restaurant_id: int | None = None,
                 if not _is_limited(db, user, r.restaurant_id)]
     names = svc.restaurant_names(db, rows)
     return {"summary": svc.summarise(rows),
+            "settlement_cycle": svc.settlement_cycle(),
+            "current_week": svc.current_week(),
             "settlements": [svc.settlement_dict(r, names.get(r.restaurant_id))
                             for r in rows]}
 

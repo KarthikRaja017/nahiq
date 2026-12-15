@@ -13,7 +13,8 @@ import json
 from tests.conftest import (add_menu_item, auth_headers, get_slot,
                             make_restaurant, place_order, register)
 from app.core.config import settings
-from app.services.settlements import compute_settlement
+from app.services.settlements import (compute_settlement, current_week,
+                                      settlement_cycle, week_start_for)
 
 KEY_SECRET = "test-key-secret"
 WEBHOOK_SECRET = "test-webhook-secret"
@@ -333,3 +334,53 @@ def test_full_refund_reverses_pending_settlement(client):
                          headers=auth_headers(ctx["admin"]["access_token"])).json()
     assert summary["summary"]["pending_paise"] == 0
     assert summary["summary"]["collected_paise"] == 0
+
+
+# ---------- Weekly settlement cycle ----------
+
+def test_settlement_cycle_defaults_weekly():
+    assert settings.SETTLEMENT_CYCLE == "weekly"
+    assert settlement_cycle() == "weekly"
+
+
+def test_settlement_week_boundaries_ist():
+    from datetime import date, datetime, timezone
+    # Tue 15 Dec 2026 -> week Mon 14 - Sun 20 Dec 2026.
+    assert week_start_for(datetime(2026, 12, 15, tzinfo=timezone.utc)) == date(2026, 12, 14)
+    assert current_week(datetime(2026, 12, 15, tzinfo=timezone.utc)) == {
+        "week_start": "2026-12-14", "week_end": "2026-12-20",
+        "label": "14–20 Dec 2026"}
+    # Sunday 20:00 UTC is already Monday 01:30 IST -> next settlement week.
+    assert week_start_for(datetime(2026, 12, 13, 20, tzinfo=timezone.utc)) == date(2026, 12, 14)
+    # Naive DB timestamps are UTC: Sunday 18:29 UTC = 23:59 IST Sunday.
+    assert week_start_for(datetime(2026, 12, 13, 18, 29)) == date(2026, 12, 7)
+
+
+def test_admin_summary_due_this_week_and_week_filter(client):
+    ctx = _setup(client)
+    client.post(f"/api/v1/payments/{ctx['order']['id']}/simulate-paid",
+                headers=auth_headers(ctx["cust"]["access_token"]))
+    admin_h = auth_headers(ctx["admin"]["access_token"])
+    summary = client.get("/api/v1/admin/settlements/summary",
+                         headers=admin_h).json()
+    assert summary["settlement_cycle"] == "weekly"
+    assert summary["summary"]["due_this_week_paise"] == 9227
+    assert summary["summary"]["due_this_week_count"] == 1
+    assert summary["restaurants"][0]["due_this_week_paise"] == 9227
+    assert summary["current_week"]["week_start"] == summary["weeks"][0]["week_start"]
+    assert summary["weeks"][0]["pending_paise"] == 9227
+    assert summary["restaurants"][0]["weeks"][0]["label"] == \
+        summary["current_week"]["label"]
+    # Ledger rows carry their settlement week; filtering by it works.
+    week = summary["current_week"]["week_start"]
+    rows = client.get(f"/api/v1/admin/settlements?week_start={week}",
+                      headers=admin_h).json()
+    assert len(rows["settlements"]) == 1
+    assert rows["settlements"][0]["settlement_week_start"] == week
+    assert rows["settlements"][0]["settlement_label"] == \
+        summary["current_week"]["label"]
+    rows = client.get("/api/v1/admin/settlements?week_start=2020-01-06",
+                      headers=admin_h).json()
+    assert rows["settlements"] == []
+    assert client.get("/api/v1/admin/settlements?week_start=nope",
+                      headers=admin_h).status_code == 400

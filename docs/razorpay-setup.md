@@ -6,12 +6,20 @@ How money moves in NahiQ:
 2. The money lands in **your** (the platform owner's) Razorpay account —
    one account for the whole platform.
 3. NahiQ records a **settlement** for that order: what the restaurant is
-   owed = amount collected − Razorpay fee − GST on the fee
-   (defaults: 2% fee + 18% GST on the fee; e.g. ₹1,000 collected →
-   ₹20.00 fee + ₹3.60 GST → **₹976.40 owed to the restaurant**).
-4. You pay the restaurant yourself (bank transfer / NEFT / UPI) and mark
-   the settlement **Paid** in the admin app with the payout reference.
-   The restaurant sees the same numbers in its Earnings page.
+   owed = amount collected − Razorpay fee − GST on the fee. The gateway
+   fee is **deducted from the restaurant's payout** (owner decision,
+   2026-12-15). Defaults: 2% fee + 18% GST on the fee; e.g. ₹1,000
+   collected → ₹20.00 fee + ₹3.60 GST → **₹976.40 owed to the
+   restaurant**. Set `RAZORPAY_FEE_PERCENT` to your account's actual
+   pricing (Step 6) so the deduction matches what Razorpay charges you.
+4. Settlements run **weekly** (`SETTLEMENT_CYCLE=weekly`, the default).
+   Each settlement belongs to the Mon–Sun week (IST) it was captured in;
+   the admin Settlements page groups payables by settlement week and
+   shows each restaurant's **Due this week** total. On your chosen
+   payout day you pay each restaurant that total yourself (bank
+   transfer / NEFT / UPI) and mark the rows **Paid** with the payout
+   reference (UTR). The restaurant sees the same numbers in its
+   Earnings page.
 
 Until you add Razorpay keys, online payment is a clearly-labelled
 **demo** in local development (no real money), and in production the app
@@ -55,6 +63,7 @@ Pay at Counter. Nothing breaks — you can do this setup whenever ready.
    ```ini
    RAZORPAY_FEE_PERCENT=2
    RAZORPAY_FEE_GST_PERCENT=18
+   SETTLEMENT_CYCLE=weekly
    ```
 
 4. Install the Razorpay SDK (one time) and restart the backend:
@@ -154,20 +163,29 @@ dashboard (Settings / pricing page for your account — UPI, cards and
 netbanking can differ) and set `RAZORPAY_FEE_PERCENT` to match, so the
 ledger's "owed to restaurant" is exact. GST on the fee is 18%.
 
-## Step 7 — Settling restaurants (your weekly/daily routine)
+## Step 7 — Settling restaurants (your weekly routine)
+
+Pick one fixed payout day (e.g. every Monday for the previous Mon–Sun
+week) and tell restaurants that cycle — then keep to it.
 
 1. Razorpay settles captured money into **your bank account** on its
    own cycle (typically T+2 working days; see Dashboard → Settlements).
-2. In the NahiQ admin app → **Settlements**, the top cards show total
-   **Pending payout**, and "Payable by restaurant" shows each
-   restaurant's pending amount.
-3. Transfer each restaurant its net amount (NEFT/IMPS/UPI to the bank
-   details you collected from them at onboarding).
-4. For every settlement row you paid, paste the transfer reference
-   (NEFT UTR / UPI reference) into the row and click **Mark paid**.
-   The restaurant immediately sees it as PAID with that reference in
-   its Earnings page — that reference is their proof of payment, so
-   never mark paid before the transfer is actually done.
+   Because of that lag, paying on Monday for the week that ended Sunday
+   means the last days' money may not have reached your bank yet —
+   either keep a small float, or pay a few days after week-end.
+2. In the NahiQ admin app → **Settlements**, the top card shows
+   **Due this week** (with the week label, e.g. "14–20 Dec 2026") —
+   everything still unpaid from this and earlier weeks. "Payable by
+   restaurant" shows each restaurant's due-this-week amount, and the
+   ledger can be filtered by settlement week. Every amount shown is
+   already net of the gateway fee + GST deducted from the payout.
+3. Transfer each restaurant its due-this-week net total in one payment
+   (NEFT/IMPS/UPI to the bank details you collected at onboarding).
+4. For every settlement row covered by that transfer, paste the same
+   transfer reference (NEFT UTR / UPI reference) into the row and click
+   **Mark paid**. The restaurant immediately sees it as PAID with that
+   reference in its Earnings page — that reference is their proof of
+   payment, so never mark paid before the transfer is actually done.
 5. A row marked **REVERSED** means the order was fully refunded before
    payout — do not pay it. If you already paid a restaurant and the
    order is refunded afterwards, recover/adjust it manually with the
@@ -189,8 +207,8 @@ way to split money automatically is **Razorpay Route**:
   The settlement ledger in NahiQ stays as the audit record either way.
 
 Until Route is adopted, do not promise restaurants automatic payouts —
-promise a payout cycle you can keep (e.g. "settled every Monday for the
-previous week") and keep to it.
+the promise is the weekly cycle above (e.g. "settled every Monday for
+the previous week, net of the payment gateway fee").
 
 ## Troubleshooting
 

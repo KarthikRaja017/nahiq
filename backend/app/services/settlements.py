@@ -15,14 +15,78 @@ Maths (integer paise, Decimal ROUND_HALF_UP at each step):
     net       = gross - fee - fee_gst
 Example: ₹1,000.00 gross -> fee ₹20.00, GST ₹3.60, net ₹976.40.
 Rates come from RAZORPAY_FEE_PERCENT / RAZORPAY_FEE_GST_PERCENT and are
-snapshotted onto the row in basis points.
+snapshotted onto the row in basis points. The fee is deducted from the
+restaurant's payout (owner decision, 2026-12-15). Settlements run on a
+WEEKLY cycle by default (SETTLEMENT_CYCLE): each row belongs to the
+Mon-Sun settlement week (Asia/Kolkata) in which the payment was captured,
+and everything still PENDING from the current or earlier weeks is "due
+this week" in the admin payout queue.
 """
+from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models import Order, Payment, Restaurant, RestaurantSettlement
+
+
+IST = timezone(timedelta(hours=5, minutes=30), "Asia/Kolkata")
+_VALID_CYCLES = {"daily", "weekly", "monthly", "manual"}
+
+
+def settlement_cycle() -> str:
+    """Configured payout cycle; anything unrecognised falls back to the
+    owner's decided default, weekly."""
+    cycle = str(getattr(settings, "SETTLEMENT_CYCLE", "weekly") or "weekly").lower()
+    return cycle if cycle in _VALID_CYCLES else "weekly"
+
+
+def _as_ist(value: datetime) -> datetime:
+    # DB timestamps are UTC; SQLite returns them naive. Treat naive as UTC.
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(IST)
+
+
+def week_start_for(value: datetime | date) -> date:
+    """Monday (IST) of the settlement week containing `value`."""
+    day = _as_ist(value).date() if isinstance(value, datetime) else value
+    return day - timedelta(days=day.weekday())
+
+
+def _week_label(start: date) -> str:
+    end = start + timedelta(days=6)
+    if start.year != end.year:
+        return f"{start:%d %b %Y}–{end:%d %b %Y}"
+    if start.month != end.month:
+        return f"{start:%d %b}–{end:%d %b %Y}"
+    return f"{start:%d}–{end:%d %b %Y}"
+
+
+def week_dict(start: date) -> dict:
+    return {"week_start": start.isoformat(),
+            "week_end": (start + timedelta(days=6)).isoformat(),
+            "label": _week_label(start)}
+
+
+def current_week(now: datetime | None = None) -> dict:
+    return week_dict(week_start_for(now or datetime.now(timezone.utc)))
+
+
+def row_week(row: RestaurantSettlement) -> dict:
+    return week_dict(week_start_for(row.created_at)) if row.created_at else {
+        "week_start": None, "week_end": None, "label": None}
+
+
+def group_by_week(rows: list[RestaurantSettlement]) -> list[dict]:
+    """Ledger totals grouped by settlement week, newest week first."""
+    by_week: dict[date, list[RestaurantSettlement]] = {}
+    for r in rows:
+        if r.created_at:
+            by_week.setdefault(week_start_for(r.created_at), []).append(r)
+    return [{**week_dict(start), **summarise(wrows)}
+            for start, wrows in sorted(by_week.items(), reverse=True)]
 
 
 def compute_settlement(gross_paise: int, fee_percent: float | None = None,
@@ -105,15 +169,23 @@ def settlement_dict(row: RestaurantSettlement,
         "paid_at": row.paid_at.isoformat() if row.paid_at else None,
         "notes": row.notes,
         "created_at": row.created_at.isoformat() if row.created_at else None,
+        **{f"settlement_{k}": v for k, v in row_week(row).items()},
     }
 
 
-def summarise(rows: list[RestaurantSettlement]) -> dict:
+def summarise(rows: list[RestaurantSettlement],
+              now: datetime | None = None) -> dict:
     """Totals over ledger rows. REVERSED rows are excluded from money
-    totals (refunded before payout — never owed, never collected)."""
+    totals (refunded before payout — never owed, never collected).
+    due_this_week = PENDING rows from the current or earlier settlement
+    weeks (weekly cycle: everything still unpaid is due at this week's
+    payout run)."""
     live = [r for r in rows if r.status != "REVERSED"]
     pending = [r for r in live if r.status == "PENDING"]
     paid = [r for r in live if r.status == "PAID"]
+    this_week = week_start_for(now or datetime.now(timezone.utc))
+    due = [r for r in pending if r.created_at
+           and week_start_for(r.created_at) <= this_week]
     return {
         "count": len(live),
         "collected_paise": sum(r.gross_paise for r in live),
@@ -123,6 +195,8 @@ def summarise(rows: list[RestaurantSettlement]) -> dict:
         "pending_paise": sum(r.net_paise for r in pending),
         "paid_count": len(paid),
         "paid_paise": sum(r.net_paise for r in paid),
+        "due_this_week_count": len(due),
+        "due_this_week_paise": sum(r.net_paise for r in due),
     }
 
 

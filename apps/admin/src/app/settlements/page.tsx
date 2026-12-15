@@ -5,6 +5,7 @@ import { IndianRupee, Landmark, Wallet } from "lucide-react";
 import {
   authedApi, errMsg,
   type RestaurantSettlementTotals, type Settlement, type SettlementSummary,
+  type SettlementWeek, type SettlementWeekTotals,
 } from "@/lib/api";
 import { fmtDate, inr } from "@/lib/format";
 import { Badge, Button, Card, Empty, ErrorBox, Input, Spinner, Table, cn } from "@/components/ui";
@@ -21,20 +22,30 @@ export default function SettlementsPage() {
   const [summary, setSummary] = useState<SettlementSummary | null>(null);
   const [settlements, setSettlements] = useState<Settlement[]>([]);
   const [filter, setFilter] = useState<string>("");
+  const [cycle, setCycle] = useState<string>("weekly");
+  const [currentWeek, setCurrentWeek] = useState<SettlementWeek | null>(null);
+  const [weeks, setWeeks] = useState<SettlementWeekTotals[]>([]);
+  const [weekFilter, setWeekFilter] = useState<string>("");
   const [refs, setRefs] = useState<Record<number, string>>({});
   const [payingId, setPayingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const load = useCallback(async (status: string) => {
+  const load = useCallback(async (status: string, weekStart: string) => {
     try {
       const [sum, list] = await Promise.all([
         authedApi().adminSettlementsSummary(),
-        authedApi().adminListSettlements(status ? { status } : {}),
+        authedApi().adminListSettlements({
+          ...(status ? { status } : {}),
+          ...(weekStart ? { week_start: weekStart } : {}),
+        }),
       ]);
       setRestaurants(sum.restaurants);
       setSummary(sum.summary);
+      setCycle(sum.settlement_cycle);
+      setCurrentWeek(sum.current_week);
+      setWeeks(sum.weeks);
       setSettlements(list.settlements);
       setError("");
     } catch (e) {
@@ -45,8 +56,8 @@ export default function SettlementsPage() {
   }, []);
 
   useEffect(() => {
-    void load(filter);
-  }, [load, filter]);
+    void load(filter, weekFilter);
+  }, [load, filter, weekFilter]);
 
   async function markPaid(st: Settlement) {
     const reference = (refs[st.id] ?? "").trim();
@@ -59,7 +70,7 @@ export default function SettlementsPage() {
     try {
       await authedApi().adminMarkSettlementPaid(st.id, reference);
       setNotice(`Order #${st.order_id} settlement marked paid (${inr(st.net_paise)} to ${st.restaurant_name ?? "restaurant"}, ref ${reference}).`);
-      await load(filter);
+      await load(filter, weekFilter);
     } catch (e) {
       setError(errMsg(e));
     } finally {
@@ -76,13 +87,15 @@ export default function SettlementsPage() {
           <Landmark size={22} className="text-royal" /> Settlements
         </h1>
         <p className="mt-1 max-w-3xl text-sm leading-relaxed text-muted">
-          Customer online payments land in your Razorpay account. Each row below is what a
-          restaurant is owed after the gateway fee and GST on the fee. Transfer the net amount
-          to the restaurant (bank / NEFT / UPI), then mark it paid with the payout reference.
+          Customer online payments land in your Razorpay account. Settlements run{" "}
+          <strong>{cycle}</strong>: each row below is what a restaurant is owed after the
+          gateway fee and GST on the fee are deducted from its payout. On your payout day,
+          transfer each restaurant its due-this-week net amount (bank / NEFT / UPI), then
+          mark the rows paid with the payout reference (UTR).
         </p>
       </div>
 
-      {error && <ErrorBox message={error} onRetry={() => void load(filter)} />}
+      {error && <ErrorBox message={error} onRetry={() => void load(filter, weekFilter)} />}
       {notice && (
         <p className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
           {notice}
@@ -92,7 +105,7 @@ export default function SettlementsPage() {
       {summary && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            { label: "Pending payout", value: inr(summary.pending_paise), sub: `${summary.pending_count} settlement${summary.pending_count === 1 ? "" : "s"} to pay`, icon: Wallet, accent: true },
+            { label: `Due this week${currentWeek ? ` · ${currentWeek.label}` : ""}`, value: inr(summary.due_this_week_paise), sub: `${summary.due_this_week_count} settlement${summary.due_this_week_count === 1 ? "" : "s"} due at this week's payout (incl. earlier unpaid)`, icon: Wallet, accent: true },
             { label: "Collected online", value: inr(summary.collected_paise), sub: `${summary.count} captured payments`, icon: IndianRupee, accent: false },
             { label: "Gateway fees + GST", value: `−${inr(summary.fees_paise)}`, sub: "Deducted before payout", icon: IndianRupee, accent: false },
             { label: "Paid out", value: inr(summary.paid_paise), sub: `${summary.paid_count} settlement${summary.paid_count === 1 ? "" : "s"} completed`, icon: Landmark, accent: false },
@@ -111,7 +124,7 @@ export default function SettlementsPage() {
       <h2 className="pt-1 text-base font-extrabold">Payable by restaurant</h2>
       {restaurants.length ? (
         <Card className="p-2">
-          <Table head={["Restaurant", "Collected", "Fees + GST", "Net payable", "Pending", "Paid out"]}>
+          <Table head={["Restaurant", "Collected", "Fees + GST", "Net payable", "Due this week", "Pending", "Paid out"]}>
             {restaurants.map((r) => (
               <tr key={r.restaurant_id} className="border-b border-line last:border-0">
                 <td className="px-4 py-2.5 font-bold text-ink">{r.restaurant_name}</td>
@@ -119,6 +132,10 @@ export default function SettlementsPage() {
                 <td className="px-4 py-2.5 tabular-nums text-muted">−{inr(r.fees_paise)}</td>
                 <td className="px-4 py-2.5 font-bold tabular-nums">{inr(r.net_paise)}</td>
                 <td className="px-4 py-2.5 font-extrabold tabular-nums text-royal">
+                  {inr(r.due_this_week_paise)}
+                  <span className="ml-1.5 text-xs font-semibold text-muted">({r.due_this_week_count})</span>
+                </td>
+                <td className="px-4 py-2.5 tabular-nums">
                   {inr(r.pending_paise)}
                   <span className="ml-1.5 text-xs font-semibold text-muted">({r.pending_count})</span>
                 </td>
@@ -156,6 +173,34 @@ export default function SettlementsPage() {
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Settlement week filter">
+        <span className="text-xs font-extrabold uppercase tracking-widest text-muted">
+          Settlement week
+        </span>
+        {[
+          { key: "", label: "All weeks" },
+          ...(currentWeek ? [{ key: currentWeek.week_start, label: `This week · ${currentWeek.label}` }] : []),
+          ...weeks
+            .filter((w) => w.week_start !== currentWeek?.week_start)
+            .map((w) => ({ key: w.week_start, label: `${w.label} · ${inr(w.pending_paise)} pending` })),
+        ].map((f) => (
+          <button
+            key={f.key || "all"}
+            role="tab"
+            aria-selected={weekFilter === f.key}
+            onClick={() => setWeekFilter(f.key)}
+            className={cn(
+              "cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-extrabold transition-colors",
+              weekFilter === f.key
+                ? "border-primary bg-primary text-white"
+                : "border-line bg-white text-muted hover:border-royal/40 hover:text-ink"
+            )}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+
       {settlements.length ? (
         <Card className="p-2">
           <Table head={["Order", "Restaurant", "Collected", "Fee + GST", "Net to restaurant", "Status", "Payout"]}>
@@ -164,6 +209,9 @@ export default function SettlementsPage() {
                 <td className="px-4 py-3">
                   <p className="font-bold text-ink">#{st.order_id}</p>
                   <p className="text-xs text-muted">{st.created_at ? fmtDate(st.created_at) : ""}</p>
+                  {st.settlement_label && (
+                    <p className="text-[11px] font-semibold text-muted">Week of {st.settlement_label}</p>
+                  )}
                   {st.demo && (
                     <span className="mt-1 inline-block rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-800 ring-1 ring-inset ring-amber-200">
                       Demo

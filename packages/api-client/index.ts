@@ -929,18 +929,24 @@ export function createClient(opts: ClientOptions = {}) {
     simulatePaid: (orderId: number | string) =>
       req<{ payment_status: string; order_id: number; demo?: boolean }>(`/payments/${orderId}/simulate-paid`, { method: "POST" }),
     getMySettlements: (restaurantId?: number | string | null) =>
-      req<{ summary: SettlementSummary; settlements: Settlement[] }>(
+      req<{ summary: SettlementSummary; settlements: Settlement[];
+            settlement_cycle: string; current_week: SettlementWeek }>(
         `/settlements/me${restaurantId ? `?restaurant_id=${restaurantId}` : ""}`),
-    adminListSettlements: (params: { status?: string; restaurant_id?: number } = {}) => {
+    adminListSettlements: (params: { status?: string; restaurant_id?: number;
+                                      week_start?: string } = {}) => {
       const q = new URLSearchParams();
       if (params.status) q.set("status", params.status);
       if (params.restaurant_id) q.set("restaurant_id", String(params.restaurant_id));
+      if (params.week_start) q.set("week_start", params.week_start);
       const qs = q.toString();
-      return req<{ settlements: Settlement[]; summary: SettlementSummary }>(
+      return req<{ settlements: Settlement[]; summary: SettlementSummary;
+                   settlement_cycle: string; current_week: SettlementWeek }>(
         `/admin/settlements${qs ? `?${qs}` : ""}`);
     },
     adminSettlementsSummary: () =>
-      req<{ restaurants: RestaurantSettlementTotals[]; summary: SettlementSummary }>(
+      req<{ restaurants: RestaurantSettlementTotals[]; summary: SettlementSummary;
+            settlement_cycle: string; current_week: SettlementWeek;
+            weeks: SettlementWeekTotals[] }>(
         "/admin/settlements/summary"),
     adminMarkSettlementPaid: (settlementId: number, payoutReference: string) =>
       req<Settlement>(`/admin/settlements/${settlementId}/mark-paid`, {
@@ -975,14 +981,24 @@ export interface Settlement {
   status: "PENDING" | "PAID" | "REVERSED" | string;
   payout_reference?: string | null; paid_at?: string | null;
   notes?: string | null; created_at?: string | null;
+  settlement_week_start?: string | null;
+  settlement_week_end?: string | null;
+  settlement_label?: string | null;
+}
+/** Mon-Sun settlement week (Asia/Kolkata); settlements run weekly. */
+export interface SettlementWeek {
+  week_start: string; week_end: string; label: string;
 }
 export interface SettlementSummary {
   count: number; collected_paise: number; fees_paise: number;
   net_paise: number; pending_count: number; pending_paise: number;
   paid_count: number; paid_paise: number;
+  due_this_week_count: number; due_this_week_paise: number;
 }
+export interface SettlementWeekTotals extends SettlementWeek, SettlementSummary {}
 export interface RestaurantSettlementTotals extends SettlementSummary {
   restaurant_id: number; restaurant_name: string;
+  weeks: SettlementWeekTotals[];
 }
 
 export type ApiClient = ReturnType<typeof createClient>;

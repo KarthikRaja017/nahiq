@@ -18,6 +18,7 @@ _AUTO_LOAD_KEYS = {
     "RAZORPAY_WEBHOOK_SECRET",
     "RAZORPAY_FEE_PERCENT",
     "RAZORPAY_FEE_GST_PERCENT",
+    "SETTLEMENT_CYCLE",
 }
 if _ENV_FILE.is_file():
     for _raw in _ENV_FILE.read_text(encoding="utf-8").splitlines():
@@ -60,6 +61,9 @@ class Settings:
     # so both are env-configurable. See services/settlements.py.
     RAZORPAY_FEE_PERCENT: float = float(os.environ.get("RAZORPAY_FEE_PERCENT", "2"))
     RAZORPAY_FEE_GST_PERCENT: float = float(os.environ.get("RAZORPAY_FEE_GST_PERCENT", "18"))
+    # Owner decision (2026-12-15): restaurants are settled WEEKLY, with the
+    # gateway fee + GST deducted from each restaurant's payout (above).
+    SETTLEMENT_CYCLE: str = os.environ.get("SETTLEMENT_CYCLE", "weekly").lower()
     CASHFREE_APP_ID: str = os.environ.get("CASHFREE_APP_ID", "")
     CASHFREE_SECRET_KEY: str = os.environ.get("CASHFREE_SECRET_KEY", "")
     CASHFREE_WEBHOOK_SECRET: str = os.environ.get("CASHFREE_WEBHOOK_SECRET", "")
