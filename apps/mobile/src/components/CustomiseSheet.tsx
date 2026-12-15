@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Image, Modal, Pressable, ScrollView, View } from "react-native";
+import { Text, TextInput } from "./typography";
 import { X } from "lucide-react-native";
 import type { CustomizationGroup, ItemAddon, ItemVariant, MenuItem } from "@nahiq/api-client";
 import { api } from "../lib/api";

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { Pressable, ScrollView, Switch, Text, View } from "react-native";
+import { Pressable, ScrollView, Switch, View } from "react-native";
+import { Text } from "../src/components/typography";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { api, errorMessage } from "../src/lib/api";

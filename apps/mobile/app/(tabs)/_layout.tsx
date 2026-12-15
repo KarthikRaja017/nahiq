@@ -3,6 +3,7 @@ import { Tabs } from "expo-router";
 import { Home, Compass, ShoppingCart, ShoppingBag, User } from "lucide-react-native";
 import { tokens } from "@nahiq/design-system";
 import { useCart } from "../../src/store/cart";
+import { fonts } from "../../src/theme/fonts";
 
 const C = tokens.colors;
 
@@ -16,7 +17,7 @@ export default function TabsLayout() {
         tabBarInactiveTintColor: C.textSecondary,
         tabBarLabelStyle: {
           fontSize: 11,
-          fontWeight: "700",
+          fontFamily: fonts.bold,
           marginBottom: 4,
         },
         tabBarStyle: {
@@ -30,7 +31,7 @@ export default function TabsLayout() {
           backgroundColor: C.orange,
           color: "#FFFFFF",
           fontSize: 10,
-          fontWeight: "800",
+          fontFamily: fonts.extrabold,
         },
       }}
     >

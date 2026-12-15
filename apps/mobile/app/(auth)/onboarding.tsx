@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { Image, Pressable, Text, View } from "react-native";
+import { Image, Pressable, View } from "react-native";
+import { Text } from "../../src/components/typography";
 import { useRouter } from "expo-router";
 import { C, PrimaryButton, styles } from "../../src/components/ui";
 import { useAuth } from "../../src/store/auth";

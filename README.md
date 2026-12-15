@@ -42,7 +42,7 @@ nahiq-platform/
 ├── backend/         # FastAPI + SQLAlchemy (Python), /api/v1
 ├── db/              # PostgreSQL migrations + seed.sql
 ├── packages/
-│   ├── design-system  # Brand tokens (purple #351078 / orange #FF6A00, Metropolis)
+│   ├── design-system  # Brand tokens (purple #351078 / orange #FF6A00, Manrope)
 │   └── api-client     # Typed fetch client used by all web/mobile apps
 └── docs/            # PRD, architecture, API, milestones
 ```

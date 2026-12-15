@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { FlatList, Image, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { FlatList, Image, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { Text } from "../../src/components/typography";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { ChevronDown, MapPin, Search, Star, Tag, Zap } from "lucide-react-native";

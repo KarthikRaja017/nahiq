@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { Alert, ScrollView, Text, TextInput, View } from "react-native";
+import { Alert, ScrollView, View } from "react-native";
+import { Text, TextInput } from "../src/components/typography";
 import { useRouter } from "expo-router";
 import { api, errorMessage } from "../src/lib/api";
 import { useAuth } from "../src/store/auth";

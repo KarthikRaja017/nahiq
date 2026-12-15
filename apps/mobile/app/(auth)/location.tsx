@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { Alert, Pressable, ScrollView, Text, View } from "react-native";
+import { Alert, Pressable, ScrollView, View } from "react-native";
+import { Text } from "../../src/components/typography";
 import { useRouter } from "expo-router";
 import { MapPin } from "lucide-react-native";
 import { CHENNAI_AREAS } from "../../src/lib/chennai";

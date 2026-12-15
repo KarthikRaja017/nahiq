@@ -1,5 +1,6 @@
 import React from "react";
-import { ScrollView, Text, View } from "react-native";
+import { ScrollView, View } from "react-native";
+import { Text } from "../src/components/typography";
 import { C, styles } from "../src/components/ui";
 
 function H(props: { children: string }) {

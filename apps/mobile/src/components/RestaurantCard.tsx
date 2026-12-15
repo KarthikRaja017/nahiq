@@ -1,5 +1,6 @@
 import React from "react";
-import { Image, Pressable, Text, View } from "react-native";
+import { Image, Pressable, View } from "react-native";
+import { Text } from "./typography";
 import { Clock, Heart, MapPin, Star, Zap } from "lucide-react-native";
 import { useRouter } from "expo-router";
 import type { Restaurant } from "@nahiq/api-client";

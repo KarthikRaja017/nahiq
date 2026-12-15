@@ -20,11 +20,14 @@ export const tokens = {
     warning: "#B45309",
     danger: "#DC2626",
   },
+  // Manrope everywhere (licensed match for the requested Okra look; Okra is
+  // proprietary). Each app loads it in one place — see its fonts config.
   fontFamily: {
-    display: ["Metropolis", "system-ui", "sans-serif"],
-    body: ["Metropolis", "system-ui", "sans-serif"],
+    display: ["Manrope", "system-ui", "sans-serif"],
+    body: ["Manrope", "system-ui", "sans-serif"],
   },
   fontWeight: {
+    regular: 400,
     medium: 500,
     semibold: 600,
     bold: 700,

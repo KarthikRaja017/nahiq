@@ -1,11 +1,10 @@
-@import "@fontsource/metropolis/500.css";
-@import "@fontsource/metropolis/600.css";
-@import "@fontsource/metropolis/700.css";
-@import "@fontsource/metropolis/800.css";
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Metropolis", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Font family comes from src/app/fonts.ts (the single swap point). */
+  --font-sans: var(--font-manrope), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Single-family app: even font-mono utilities render in Manrope. */
+  --font-mono: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
 
   --color-ink: #21133f;
   --color-muted: #665b79;

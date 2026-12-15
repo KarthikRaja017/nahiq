@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
+import { Text, TextInput } from "../src/components/typography";
 import { Trash2 } from "lucide-react-native";
 import { CHENNAI_AREAS } from "../src/lib/chennai";
 import { api, errorMessage } from "../src/lib/api";

@@ -68,10 +68,11 @@ In production the code arrives by SMS and the demo-code display must be removed.
 - The NahiQ logo is the real brand asset copied from
   `apps/web/public/brand_assets/nahiq-logo.png` into `assets/nahiq-logo.png`, used on
   the splash, onboarding and login screens. It is not redrawn or modified.
-- **Metropolis font:** `@fontsource/metropolis` ships web fonts (woff/woff2), which
-  React Native cannot load, so the app uses the system font stack and notes this here.
-  To use Metropolis for real, add `.ttf`/`.otf` files under `assets/fonts` and load them
-  with `expo-font`.
+- **Manrope font:** loaded with `@expo-google-fonts/manrope` (weights 400–800) via
+  `expo-font`. `src/theme/fonts.ts` is the single swap point (Manrope is the licensed
+  match for the requested Okra look; Okra is proprietary); screens import
+  `Text`/`TextInput` from `src/components/typography.tsx`, which maps each style's
+  `fontWeight` to the matching Manrope family.
 - Pickup slot picker uses `@gorhom/bottom-sheet` (with Reanimated + gesture-handler).
   If it ever breaks a native build, `src/components/SlotPicker.tsx` can be swapped for a
   plain Modal list without changing its props.
