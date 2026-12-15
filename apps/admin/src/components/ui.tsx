@@ -98,6 +98,7 @@ const badgeColors: Record<string, string> = {
   PAID: "bg-emerald-50 text-emerald-800 ring-emerald-200/80",
   PENDING: "bg-amber-50 text-amber-800 ring-amber-200/80",
   FAILED: "bg-red-50 text-red-800 ring-red-200/80",
+  REVERSED: "bg-slate-100 text-slate-700 ring-slate-200",
   AUTHORIZED: "bg-sky-50 text-sky-800 ring-sky-200/80",
   PARTIALLY_REFUNDED: "bg-orange-50 text-orange-800 ring-orange-200/80",
   OPEN: "bg-emerald-50 text-emerald-800 ring-emerald-200/80",

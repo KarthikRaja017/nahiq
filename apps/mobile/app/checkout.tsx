@@ -7,7 +7,8 @@ import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery } from "@tanstack/react-query";
-import type { LoyaltyAccount, OrderPreview, ReadyTime, ScheduledWindow } from "@nahiq/api-client";
+import type { LoyaltyAccount, OrderPreview, PaymentCheckout, ReadyTime, ScheduledWindow } from "@nahiq/api-client";
+import RazorpayCheckout, { type RazorpaySuccess } from "../src/components/RazorpayCheckout";
 import { api, errorMessage } from "../src/lib/api";
 import { useAuth } from "../src/store/auth";
 import { useCart } from "../src/store/cart";
@@ -71,6 +72,21 @@ export default function Checkout() {
   const [error, setError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("form");
   const [placedOrder, setPlacedOrder] = useState<{ id: string; total_paise: number; readyAt?: string | null } | null>(null);
+  const [demoPayment, setDemoPayment] = useState(false);
+  // Razorpay WebView checkout awaiting the customer; the order already
+  // exists server-side and stays unpaid until verify/webhook confirms.
+  const [razorpayCheckout, setRazorpayCheckout] = useState<PaymentCheckout | null>(null);
+  const pendingOrder = useRef<{ id: number; total_paise: number; readyAt?: string } | null>(null);
+
+  // What online payment will actually do (Razorpay / demo / not
+  // configured) — labelled honestly below the payment options.
+  const methodsQuery = useQuery({
+    queryKey: ["payment-methods"],
+    queryFn: () => api.getPaymentMethods(),
+    staleTime: 60_000,
+  });
+  const methods = methodsQuery.data;
+  const onlineUnavailable = payment !== "CASH" && methods != null && !methods.online_enabled;
   // One Idempotency-Key per checkout attempt; reused on retry so a double-tap
   // or a retry after a network blip cannot create a duplicate order.
   const idempotencyKey = useRef(generateIdempotencyKey());
@@ -185,6 +201,49 @@ export default function Checkout() {
         ? "Offer"
         : null;
 
+  const finishOrder = async (orderId: number, totalPaise: number, readyAt?: string | null) => {
+    setPlacedOrder({ id: String(orderId), total_paise: totalPaise, readyAt });
+    clearCart();
+    await queryClient.invalidateQueries({ queryKey: ["orders"] });
+    setPhase("success");
+  };
+
+  // Razorpay Checkout reported success — the server verifies the
+  // signature before the order counts as paid (webhook is the backstop).
+  const onRazorpaySuccess = async (result: RazorpaySuccess) => {
+    const pending = pendingOrder.current;
+    setRazorpayCheckout(null);
+    if (!pending) return;
+    setPhase("processing");
+    try {
+      await api.verifyPayment({
+        order_id: pending.id,
+        razorpay_order_id: result.razorpay_order_id,
+        razorpay_payment_id: result.razorpay_payment_id,
+        razorpay_signature: result.razorpay_signature,
+      });
+      await finishOrder(pending.id, pending.total_paise, pending.readyAt);
+    } catch (err) {
+      setError(
+        `Payment was taken but verification did not complete (${errorMessage(err)}). ` +
+        "Do not pay again — check the order status in Orders; Razorpay also confirms to our server directly.",
+      );
+      setPhase("failed");
+    }
+  };
+
+  const onRazorpayFailure = (message: string) => {
+    setRazorpayCheckout(null);
+    setError(`${message} Your order is placed but unpaid — tap Try again to retry payment for the same order, or pay at the counter.`);
+    setPhase("failed");
+  };
+
+  const onRazorpayCancel = () => {
+    setRazorpayCheckout(null);
+    setError("Payment cancelled. Your order is placed but unpaid — tap Try again to retry payment for the same order, or pay at the counter.");
+    setPhase("failed");
+  };
+
   const placeOrder = async (values: Form) => {
     if (!restaurantId || items.length === 0) {
       setError("Your cart is empty.");
@@ -232,30 +291,28 @@ export default function Checkout() {
         },
         idempotencyKey.current,
       );
-      // Online payment: verify status server-side. In dev the simulated
-      // provider marks the order paid; with live keys the gateway checkout
-      // is opened instead (create-checkout returns 503 until configured).
+      const readyAt = mode === "scheduled" ? scheduledAt : ready?.ready_at;
       if (payment !== "CASH") {
         const checkout = await api.createPaymentCheckout(order.id);
         if (checkout.provider === "simulated") {
+          // DEMO payment (local dev only, labelled in the UI).
           await api.simulatePaid(order.id);
+          setDemoPayment(true);
+        } else if (checkout.provider === "razorpay" && checkout.razorpay_order_id && checkout.key_id) {
+          // Open Razorpay Checkout (WebView). Success is verified
+          // server-side in onRazorpaySuccess; the order is unpaid
+          // until then. Retrying reuses the same order (idempotency).
+          pendingOrder.current = { id: Number(order.id), total_paise: order.total_paise, readyAt };
+          setRazorpayCheckout(checkout);
+          setPhase("form");
+          return;
         } else {
-          // Live gateway checkout payload — the app opens the provider's
-          // checkout here once a gateway SDK is wired in. Until then the
-          // order stays unpaid and the user can retry from Orders.
           throw new Error(
-            `Live ${checkout.provider} checkout is not wired into the app yet — your order is placed but unpaid. Pay from the order screen once payment is enabled.`,
+            `Online payment via ${checkout.provider} is not available in the app yet — your order is placed but unpaid. Choose Pay at Counter or try again later.`,
           );
         }
       }
-      setPlacedOrder({
-        id: String(order.id),
-        total_paise: order.total_paise,
-        readyAt: mode === "scheduled" ? scheduledAt : ready?.ready_at,
-      });
-      clearCart();
-      await queryClient.invalidateQueries({ queryKey: ["orders"] });
-      setPhase("success");
+      await finishOrder(Number(order.id), order.total_paise, readyAt);
     } catch (err) {
       setError(errorMessage(err));
       setPhase("failed");
@@ -306,7 +363,9 @@ export default function Checkout() {
           <Text style={{ fontSize: 14, color: C.textSecondary, marginTop: 6, lineHeight: 20 }}>
             {payment === "CASH"
               ? "Pay at the counter when you collect your order."
-              : "Payment received. Show your pickup code at the restaurant."}
+              : demoPayment
+                ? "Demo payment completed — no real money moved. Show your pickup code at the restaurant."
+                : "Payment received. Show your pickup code at the restaurant."}
           </Text>
         </View>
         <View style={[styles.card, { marginTop: 16 }]}>
@@ -592,8 +651,14 @@ export default function Checkout() {
         </Pressable>
       ))}
       {payment !== "CASH" ? (
-        <Text style={{ fontSize: 12, color: C.textSecondary, marginTop: 8 }}>
-          Demo mode: online payments use the simulated provider (no real money moves) until Razorpay/Cashfree keys are configured.
+        <Text style={{ fontSize: 12, color: onlineUnavailable ? C.danger : C.textSecondary, marginTop: 8, lineHeight: 17 }}>
+          {methods == null
+            ? "Checking payment options…"
+            : methods.demo
+              ? "DEMO payment: no real money moves. Razorpay is not configured on the server yet."
+              : methods.online_enabled
+                ? "Secure payment by Razorpay — UPI, cards, net banking and wallets. You will confirm in the Razorpay checkout."
+                : "Online payments are not configured yet. Please choose Pay at Counter."}
         </Text>
       ) : null}
 
@@ -610,12 +675,18 @@ export default function Checkout() {
         label={`Place order · ${inr(total)}`}
         onPress={() => void handleSubmit(placeOrder)()}
         loading={formState.isSubmitting}
-        disabled={quickUnavailable === true || (mode === "scheduled" && !window)}
+        disabled={quickUnavailable === true || (mode === "scheduled" && !window) || onlineUnavailable}
         style={{ marginTop: 20 }}
       />
       <Text style={{ fontSize: 12, color: C.textSecondary, textAlign: "center", marginTop: 10 }}>
         The final total is confirmed by the server after you place the order.
       </Text>
+      <RazorpayCheckout
+        checkout={razorpayCheckout}
+        onSuccess={(r) => void onRazorpaySuccess(r)}
+        onFailure={onRazorpayFailure}
+        onCancel={onRazorpayCancel}
+      />
     </ScrollView>
   );
 }

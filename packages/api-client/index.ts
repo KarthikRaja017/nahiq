@@ -919,14 +919,70 @@ export function createClient(opts: ClientOptions = {}) {
       req<ReviewOut>("/reviews", { method: "POST", body: JSON.stringify(payload) }),
     listRestaurantReviews: (restaurantId: number | string) =>
       req<ReviewOut[]>(`/restaurants/${restaurantId}/reviews`),
+    getPaymentMethods: () => req<PaymentMethods>("/payments/methods"),
     createPaymentCheckout: (orderId: number | string) =>
-      req<{ provider: string; order_id: number; amount_paise: number; currency: string; checkout?: string; razorpay_order_id?: string; payment_session_id?: string }>(
+      req<PaymentCheckout>(
         "/payments/create-checkout", { method: "POST", body: JSON.stringify({ order_id: Number(orderId) }) }),
+    verifyPayment: (payload: { order_id: number; razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) =>
+      req<{ order_id: number; payment_status: string; provider: string; already_paid: boolean }>(
+        "/payments/verify", { method: "POST", body: JSON.stringify(payload) }),
     simulatePaid: (orderId: number | string) =>
-      req<{ payment_status: string; order_id: number }>(`/payments/${orderId}/simulate-paid`, { method: "POST" }),
+      req<{ payment_status: string; order_id: number; demo?: boolean }>(`/payments/${orderId}/simulate-paid`, { method: "POST" }),
+    getMySettlements: (restaurantId?: number | string | null) =>
+      req<{ summary: SettlementSummary; settlements: Settlement[] }>(
+        `/settlements/me${restaurantId ? `?restaurant_id=${restaurantId}` : ""}`),
+    adminListSettlements: (params: { status?: string; restaurant_id?: number } = {}) => {
+      const q = new URLSearchParams();
+      if (params.status) q.set("status", params.status);
+      if (params.restaurant_id) q.set("restaurant_id", String(params.restaurant_id));
+      const qs = q.toString();
+      return req<{ settlements: Settlement[]; summary: SettlementSummary }>(
+        `/admin/settlements${qs ? `?${qs}` : ""}`);
+    },
+    adminSettlementsSummary: () =>
+      req<{ restaurants: RestaurantSettlementTotals[]; summary: SettlementSummary }>(
+        "/admin/settlements/summary"),
+    adminMarkSettlementPaid: (settlementId: number, payoutReference: string) =>
+      req<Settlement>(`/admin/settlements/${settlementId}/mark-paid`, {
+        method: "POST", body: JSON.stringify({ payout_reference: payoutReference }) }),
     joinWaitlist: (email: string, source = "homepage") =>
       req<{ ok: boolean; message: string }>("/waitlist", { method: "POST", body: JSON.stringify({ email, source }) }),
   };
+}
+
+/** Razorpay checkout + restaurant settlement ledger (migration 017).
+ *  Customer money lands in the platform owner's Razorpay account; a
+ *  settlement row is what the restaurant is owed after fee + GST on fee. */
+export interface PaymentMethods {
+  provider: "razorpay" | "cashfree" | "simulated" | string;
+  online_enabled: boolean; demo: boolean; currency: string;
+  detail?: string | null;
+}
+export interface PaymentCheckout {
+  provider: string; demo?: boolean; order_id: number;
+  amount_paise: number; currency: string; checkout?: string;
+  razorpay_order_id?: string; key_id?: string; payment_session_id?: string;
+  name?: string; description?: string;
+  prefill?: { name: string; email: string; contact: string };
+}
+export interface Settlement {
+  id: number; restaurant_id: number; restaurant_name?: string | null;
+  order_id: number; payment_id: number; provider: string; demo: boolean;
+  provider_payment_id?: string | null;
+  gross_paise: number; fee_paise: number; fee_gst_paise: number;
+  total_fee_paise: number; net_paise: number;
+  fee_rate_bps: number; fee_gst_rate_bps: number;
+  status: "PENDING" | "PAID" | "REVERSED" | string;
+  payout_reference?: string | null; paid_at?: string | null;
+  notes?: string | null; created_at?: string | null;
+}
+export interface SettlementSummary {
+  count: number; collected_paise: number; fees_paise: number;
+  net_paise: number; pending_count: number; pending_paise: number;
+  paid_count: number; paid_paise: number;
+}
+export interface RestaurantSettlementTotals extends SettlementSummary {
+  restaurant_id: number; restaurant_name: string;
 }
 
 export type ApiClient = ReturnType<typeof createClient>;

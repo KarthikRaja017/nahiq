@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CalendarDays, IndianRupee, Landmark, ReceiptText, ShoppingBag } from "lucide-react";
-import { authedApi, errMsg } from "@/lib/api";
+import { authedApi, errMsg, type Settlement, type SettlementSummary } from "@/lib/api";
 import { restaurantId } from "@/lib/orders";
 import { fmtDate, fmtTime, inr, localDateISO, parseApiDate, todayISO } from "@/lib/format";
 import type { PartnerOrder } from "@/lib/orderTiming";
@@ -24,6 +24,9 @@ const isEarned = (o: PartnerOrder) =>
 
 export default function EarningsPage() {
   const [orders, setOrders] = useState<PartnerOrder[]>([]);
+  const [settlements, setSettlements] = useState<Settlement[]>([]);
+  const [settlementSummary, setSettlementSummary] = useState<SettlementSummary | null>(null);
+  const [settlementError, setSettlementError] = useState("");
   const [period, setPeriod] = useState<Period>("today");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -39,6 +42,16 @@ export default function EarningsPage() {
       setError(errMsg(e));
     } finally {
       setLoading(false);
+    }
+    // Settlement ledger loads independently — a settlements failure must
+    // not blank the earnings stats above it.
+    try {
+      const data = await authedApi().getMySettlements(rid || null);
+      setSettlements(data.settlements);
+      setSettlementSummary(data.summary);
+      setSettlementError("");
+    } catch (e) {
+      setSettlementError(errMsg(e));
     }
   }, [rid]);
 
@@ -188,19 +201,93 @@ export default function EarningsPage() {
         </Card>
 
         <div className="space-y-4">
-          {/* Settlements: no payout API exists yet — say so plainly. */}
+          {/* Settlements: real ledger from GET /settlements/me. Customer
+              online payments land in the platform owner's Razorpay
+              account; each row is what this restaurant is owed after
+              the gateway fee + GST on the fee. */}
           <Card className="p-5">
             <h2 className="flex items-center gap-2 text-base font-extrabold">
               <Landmark size={17} className="text-royal" /> Settlements &amp; payouts
             </h2>
-            <div className="mt-3 rounded-xl border border-dashed border-line bg-[var(--color-surface)] px-4 py-5 text-center">
-              <p className="text-sm font-extrabold text-ink">No settlements yet</p>
-              <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-muted">
-                Bank payouts are not live on NahiQ yet, so there is no settlement history to show.
-                The totals on this page are your real paid-order amounts; once payouts launch, each
-                settlement will be listed here with its bank reference.
+            {settlementError ? (
+              <p className="mt-3 text-sm font-semibold text-red-700">
+                Settlements unavailable — {settlementError}
               </p>
-            </div>
+            ) : settlementSummary && settlements.length ? (
+              <>
+                <div className="mt-4 rounded-2xl bg-lavender/70 px-4 py-3.5">
+                  <p className="text-[10.5px] font-extrabold uppercase tracking-widest text-royal">
+                    Pending payout to you
+                  </p>
+                  <p className="mt-1 text-3xl font-extrabold tabular-nums text-primary">
+                    {inr(settlementSummary.pending_paise)}
+                  </p>
+                  <p className="mt-1 text-xs font-semibold text-muted">
+                    {settlementSummary.pending_count} settlement{settlementSummary.pending_count === 1 ? "" : "s"} awaiting bank transfer from NahiQ
+                  </p>
+                </div>
+                <div className="mt-3 grid grid-cols-3 gap-2.5 text-sm">
+                  <div className="rounded-xl border border-line/70 px-3 py-2.5">
+                    <p className="text-[10px] font-extrabold uppercase tracking-widest text-muted">Collected online</p>
+                    <p className="mt-1 font-extrabold tabular-nums text-ink">{inr(settlementSummary.collected_paise)}</p>
+                  </div>
+                  <div className="rounded-xl border border-line/70 px-3 py-2.5">
+                    <p className="text-[10px] font-extrabold uppercase tracking-widest text-muted">Gateway fees + GST</p>
+                    <p className="mt-1 font-extrabold tabular-nums text-ink">−{inr(settlementSummary.fees_paise)}</p>
+                  </div>
+                  <div className="rounded-xl border border-line/70 px-3 py-2.5">
+                    <p className="text-[10px] font-extrabold uppercase tracking-widest text-muted">Paid out to you</p>
+                    <p className="mt-1 font-extrabold tabular-nums text-ink">{inr(settlementSummary.paid_paise)}</p>
+                  </div>
+                </div>
+                <ul className="mt-2 divide-y divide-line/60">
+                  {settlements.slice(0, 10).map((st) => (
+                    <li key={st.id} className="py-3 text-sm">
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="font-extrabold text-ink">
+                          Order #{st.order_id}
+                          <span className="ml-2 text-xs font-semibold text-muted">
+                            {st.created_at ? fmtDate(st.created_at) : ""}
+                          </span>
+                          {st.demo && (
+                            <span className="ml-2 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-800 ring-1 ring-inset ring-amber-200">
+                              Demo
+                            </span>
+                          )}
+                        </p>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <Badge status={st.status}>{st.status}</Badge>
+                          <span className="font-extrabold tabular-nums text-ink">{inr(st.net_paise)}</span>
+                        </div>
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-muted">
+                        Collected {inr(st.gross_paise)} − fee {inr(st.fee_paise)} − GST on fee {inr(st.fee_gst_paise)}
+                        {st.status === "PAID" && st.payout_reference
+                          ? ` · Paid${st.paid_at ? ` ${fmtDate(st.paid_at)}` : ""} · Ref ${st.payout_reference}`
+                          : st.status === "REVERSED"
+                            ? " · Reversed — order was refunded before payout"
+                            : " · Awaiting payout"}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+                {settlements.length > 10 && (
+                  <p className="text-xs font-semibold text-muted">
+                    Showing the latest 10 of {settlements.length} settlements.
+                  </p>
+                )}
+              </>
+            ) : (
+              <div className="mt-3 rounded-xl border border-dashed border-line bg-[var(--color-surface)] px-4 py-5 text-center">
+                <p className="text-sm font-extrabold text-ink">No settlements yet</p>
+                <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-muted">
+                  When a customer pays online (UPI/card), the amount collected, the gateway
+                  fee and the net amount owed to you appear here, followed by the payout
+                  date and bank reference once NahiQ transfers it. Pay-at-counter orders
+                  don&apos;t create settlements.
+                </p>
+              </div>
+            )}
             <Link
               href="/payments"
               className="mt-3 inline-flex items-center gap-1.5 text-sm font-extrabold text-royal hover:underline"
