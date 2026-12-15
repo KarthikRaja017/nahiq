@@ -50,13 +50,38 @@ In production the code arrives by SMS and the demo-code display must be removed.
 | Orders list / detail / status timeline / cancel | Real (`GET /orders`, `GET /orders/{id}`, `PATCH /orders/{id}/status`) |
 | Pickup OTP + QR code | Real OTP from the order; QR renders the OTP value |
 | Idempotency | Real — one `uuid` Idempotency-Key per checkout attempt, reused on retry |
-| Online payment | **Simulated for local dev** — labelled in the UI; no real money moves |
+| Online payment | **Razorpay Checkout (WebView)** when the backend has keys; labelled **demo/simulated** in local dev without keys; "not configured" state otherwise. Server verifies the signature — see Payments below |
 | Coupon `NAHIQ10` | **Local demo only** — 10% off shown as an estimate and sent as `coupon_code`; the backend contract has no coupon endpoint, so the server total is final and may differ |
 | Menu customisation (size / spice / add-ons) | **Local demo** — the contract's `MenuItem` has no variants; options are sent in the order item's `customisations` field with price deltas in the unit price |
 | Ratings / reviews after COLLECTED | **Local-only** — no `POST /reviews` in the shared client; the screen says so |
 | Account deletion request | **Queued locally** — no deletion endpoint in the contract; the screen labels it "queued for admin" |
 | Notification preferences | Local toggles only; no push provider wired |
 | Veg-only filter on search | Best-effort note — the restaurant list carries no menu data, so veg filtering applies on the restaurant menu page |
+
+## Payments (Razorpay)
+
+- Checkout asks the backend `GET /payments/methods` and labels the
+  payment options honestly: Razorpay, DEMO (simulated, local dev only,
+  no real money), or not configured (online options disabled, Pay at
+  Counter still works).
+- With Razorpay keys on the backend, `POST /payments/create-checkout`
+  returns a Razorpay Order (amount computed server-side) and the app
+  opens **Razorpay Checkout.js in a WebView**
+  (`src/components/RazorpayCheckout.tsx`) — UPI, cards, netbanking,
+  wallets. This works in **Expo Go**; the native `react-native-razorpay`
+  module would need a custom dev/EAS build and does not run in Expo Go.
+- Known WebView limitation: UPI *intent* deep-links (tap to open
+  GPay/PhonePe) are handed to the OS best-effort and can be blocked by
+  some Android WebViews; entering a UPI ID (collect) always works.
+  Swapping to the native SDK in a dev build later needs no backend
+  change — same create-checkout/verify contract.
+- On success the app sends the payment id + signature to
+  `POST /payments/verify`; the order counts as paid only after the
+  server verifies it (the signed Razorpay webhook is the backstop).
+  Failure/cancel leaves the order placed-but-unpaid and retryable for
+  the same order (idempotency key is reused).
+- Owner setup (account, keys, webhook, settlements):
+  `docs/razorpay-setup.md` at the repo root.
 
 ## Design
 
@@ -68,10 +93,11 @@ In production the code arrives by SMS and the demo-code display must be removed.
 - The NahiQ logo is the real brand asset copied from
   `apps/web/public/brand_assets/nahiq-logo.png` into `assets/nahiq-logo.png`, used on
   the splash, onboarding and login screens. It is not redrawn or modified.
-- **Metropolis font:** `@fontsource/metropolis` ships web fonts (woff/woff2), which
-  React Native cannot load, so the app uses the system font stack and notes this here.
-  To use Metropolis for real, add `.ttf`/`.otf` files under `assets/fonts` and load them
-  with `expo-font`.
+- **Manrope font:** loaded with `@expo-google-fonts/manrope` (weights 400–800) via
+  `expo-font`. `src/theme/fonts.ts` is the single swap point (Manrope is the licensed
+  match for the requested Okra look; Okra is proprietary); screens import
+  `Text`/`TextInput` from `src/components/typography.tsx`, which maps each style's
+  `fontWeight` to the matching Manrope family.
 - Pickup slot picker uses `@gorhom/bottom-sheet` (with Reanimated + gesture-handler).
   If it ever breaks a native build, `src/components/SlotPicker.tsx` can be swapped for a
   plain Modal list without changing its props.

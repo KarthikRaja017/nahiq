@@ -24,6 +24,7 @@ import {
   Send,
   Image as ImageIcon,
   Sparkles,
+  Landmark,
 } from "lucide-react";
 import { authedApi, clearAuth, getStoredUser, roleLabel, type MyScope, type Role } from "@/lib/api";
 import BackendBanner from "./BackendBanner";
@@ -51,6 +52,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/onboard", label: "Onboard Restaurant", icon: Rocket, roles: ["super_admin", "key_account_manager"] },
       { href: "/customers", label: "Customers", icon: Users, roles: ["super_admin"] },
       { href: "/subscriptions", label: "Subscriptions", icon: CreditCard, roles: ["super_admin", "city_manager"] },
+      { href: "/settlements", label: "Settlements", icon: Landmark, roles: ["super_admin"] },
     ],
   },
   {

@@ -3,12 +3,12 @@ import {
   ActivityIndicator,
   Pressable,
   StyleSheet,
-  Text,
   View,
   type StyleProp,
   type TextStyle,
   type ViewStyle,
 } from "react-native";
+import { Text } from "./typography";
 import { AlertCircle, Inbox } from "lucide-react-native";
 import { tokens } from "@nahiq/design-system";
 

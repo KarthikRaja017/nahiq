@@ -1,11 +1,10 @@
-@import "@fontsource/metropolis/500.css";
-@import "@fontsource/metropolis/600.css";
-@import "@fontsource/metropolis/700.css";
-@import "@fontsource/metropolis/800.css";
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Metropolis", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Font family comes from src/app/fonts.ts (the single swap point). */
+  --font-sans: var(--font-manrope), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Single-family app: even font-mono utilities render in Manrope. */
+  --font-mono: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
 
   --color-ink: #21133f;
   --color-muted: #665b79;
@@ -18,7 +17,11 @@
   --color-lavender-light: #e9dfff;
   --color-line: #e7dff5;
   --color-cream: #fffaf5;
-  --color-surface: #faf8ff;
+  --color-surface: #f6f4fa;
+  --color-danger: #d92d20;
+  --color-danger-bg: #fef3f2;
+  --color-success: #067647;
+  --color-success-bg: #ecfdf3;
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 
@@ -56,6 +59,54 @@
     to {
       transform: translateX(-50%);
     }
+  }
+  /* Delayed-order attention pulse (partner-app language): the action
+     button breathes so a late order cannot sit unnoticed. */
+  @keyframes attention {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 rgba(217, 45, 32, 0.45);
+    }
+    50% {
+      box-shadow: 0 0 0 7px rgba(217, 45, 32, 0);
+    }
+  }
+  @keyframes tick-pop {
+    0% {
+      transform: translateY(2px);
+      opacity: 0.4;
+    }
+    100% {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+  @keyframes live-dot {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+}
+
+.animate-attention {
+  animation: attention 1.1s ease-in-out infinite;
+}
+.animate-live-dot {
+  animation: live-dot 1.6s ease-in-out infinite;
+}
+.timer-digit {
+  display: inline-block;
+  animation: tick-pop 0.35s cubic-bezier(0.23, 1, 0.32, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-attention,
+  .animate-live-dot,
+  .timer-digit {
+    animation: none;
   }
 }
 

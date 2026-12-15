@@ -428,10 +428,48 @@ class Payment(Base, TimestampMixin):
     order_id = Column(Integer, ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True)
     provider = Column(String(50), default="simulated")  # simulated|razorpay|cashfree
     provider_payment_id = Column(String(255), index=True)
+    # Razorpay Order id (order_…) created at checkout — the webhook/verify
+    # path maps back to this NahiQ order through it (migration 017).
+    provider_order_id = Column(String(255), index=True)
     amount_paise = Column(Integer, nullable=False)
     currency = Column(String(10), default="INR")
     status = Column(String(50), default="PENDING")  # PENDING|AUTHORIZED|PAID|FAILED|REFUNDED
     method = Column(String(50))
+
+
+class RestaurantSettlement(Base, TimestampMixin):
+    """Settlement ledger (migration 017): one row per captured online
+    payment. Customer money lands in the PLATFORM OWNER's Razorpay
+    account; this row is what the restaurant is owed after the gateway
+    fee + GST on the fee. PENDING until the owner pays the restaurant
+    (bank transfer / NEFT / UPI) and marks it PAID with the payout
+    reference. REVERSED = fully refunded before payout (never payable).
+    Money is integer paise; fee rates are stored in basis points
+    (200 = 2.00%) so a later rate change never rewrites history."""
+    __tablename__ = "restaurant_settlements"
+    id = Column(Integer, primary_key=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"),
+                           nullable=False, index=True)
+    order_id = Column(Integer, ForeignKey("orders.id", ondelete="CASCADE"),
+                      nullable=False, index=True)
+    # One settlement per payment — the idempotency anchor when both the
+    # checkout verify and the webhook report the same capture.
+    payment_id = Column(Integer, ForeignKey("payments.id", ondelete="CASCADE"),
+                        nullable=False, unique=True, index=True)
+    provider = Column(String(50), default="razorpay")  # razorpay|simulated (demo)
+    provider_payment_id = Column(String(255), index=True)
+    gross_paise = Column(Integer, nullable=False)      # what the customer paid
+    fee_paise = Column(Integer, nullable=False)        # gateway fee
+    fee_gst_paise = Column(Integer, nullable=False)    # GST on the fee
+    net_paise = Column(Integer, nullable=False)        # owed to the restaurant
+    fee_rate_bps = Column(Integer, nullable=False, default=200)
+    fee_gst_rate_bps = Column(Integer, nullable=False, default=1800)
+    status = Column(String(20), default="PENDING", nullable=False, index=True)
+    # PENDING|PAID|REVERSED
+    payout_reference = Column(String(255))  # NEFT UTR / UPI ref, set on mark-paid
+    paid_at = Column(DateTime)
+    paid_by = Column(Integer, ForeignKey("users.id"))  # super_admin who marked it
+    notes = Column(Text)
 
 
 class PaymentTransaction(Base, TimestampMixin):

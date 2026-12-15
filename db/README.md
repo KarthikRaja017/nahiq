@@ -36,6 +36,11 @@ Migrations live in `db/migrations/`, in order:
   (`is_flagged`, `is_hidden`, `reported_count`); job-timeout platform
   settings. Variants/add-ons/customisation groups already exist in 001
   and are only re-created here as an `IF NOT EXISTS` guard.
+- `017_razorpay_settlements.sql` — Razorpay payments + settlement ledger:
+  `payments.provider_order_id` and the `restaurant_settlements` table
+  (gross/fee/GST-on-fee/net, PENDING|PAID|REVERSED, payout reference).
+  Run after 016. Local SQLite dev gets the same schema from the
+  SQLAlchemy models; this file is Postgres-only.
 - `db/seed.sql` — demo data: 8 restaurants (7 Chennai + 1 Coimbatore, with
   real coordinates) with menus, the launch Starter ₹299 / Growth ₹599 /
   Pro ₹999 plans, 7 demo users (one per role) and the KAM's restaurant mappings. Same

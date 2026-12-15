@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
-import { FlatList, Pressable, Text, View } from "react-native";
+import { FlatList, Pressable, View } from "react-native";
+import { Text } from "../src/components/typography";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { paymentStatusMeta } from "@nahiq/design-system";

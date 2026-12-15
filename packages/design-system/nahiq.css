@@ -1,5 +1,6 @@
 /* NahiQ brand tokens as CSS variables. Import from a web app's globals.css. */
 :root {
+  --nahiq-font-sans: "Manrope", system-ui, sans-serif;
   --nahiq-primary: #351078;
   --nahiq-royal: #5725c8;
   --nahiq-bright: #792eff;

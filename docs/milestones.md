@@ -6,7 +6,7 @@
   engine, payments, environments.
 - `packages/design-system` — brand tokens (purple #351078/#5725C8/#792EFF,
   orange #FF6A00/#FF914D, lavender #F3EEFF/#E9DFFF, text #21133F/#665B79),
-  Metropolis, order/payment status metadata, `currency()` helper.
+  Manrope, order/payment status metadata, `currency()` helper.
 - `packages/api-client` — typed fetch client (auth, restaurants, slots,
   orders, pickup-verify, plans, admin, analytics).
 

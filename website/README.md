@@ -51,9 +51,10 @@ NEXT_PUBLIC_NOTIFY_ENDPOINT=/api/notify
   favicon (`public/favicon.png`, 512×512) is a crop of the Q symbol from this
   same logo. Because the wordmark is dark purple, the footer shows it on a
   white chip for legibility; the logo file itself is untouched.
-- **Font:** Metropolis is used via `@fontsource/metropolis` (weights 500 / 600 /
-  700 / 800), loaded in `src/app/globals.css`. System sans-serif is the fallback
-  if the package is ever removed.
+- **Font:** Manrope (weights 400 / 500 / 600 / 700 / 800) via `next/font/google`,
+  configured in `src/app/fonts.ts` — the single swap point for this app (Manrope
+  is the licensed match for the requested Okra look; Okra is proprietary).
+  System sans-serif is only the fallback.
 - **Photography:** real Unsplash photos, downloaded into `public/images/`
   so the site is self-contained (no hotlinking). Every source URL was verified
   to return HTTP 200 before downloading; one candidate

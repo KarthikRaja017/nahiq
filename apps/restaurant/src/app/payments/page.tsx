@@ -36,7 +36,13 @@ export default function PaymentsPage() {
   if (loading) return <Spinner />;
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-extrabold">Payments &amp; Billing</h1>
+      <div>
+        <h1 className="text-2xl font-extrabold tracking-tight">Payments &amp; Billing</h1>
+        <p className="mt-0.5 text-xs font-semibold text-muted">
+          Your NahiQ subscription and GST invoices. Order earnings live on the{" "}
+          <a href="/earnings" className="font-extrabold text-royal hover:underline">Earnings</a> page.
+        </p>
+      </div>
       {error && <ErrorBox message={error} onRetry={() => rid && void load(rid)} />}
       <Card className="p-4">
         <h2 className="font-extrabold">Current subscription</h2>

@@ -1,20 +1,39 @@
 export const inr = (paise: number | null | undefined) =>
   `₹${(((paise ?? 0) / 100)).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+
+/** Backend timestamps are UTC; SQLite serialises them without an offset.
+ *  A naive ISO string must therefore be read as UTC, not browser-local —
+ *  otherwise every elapsed timer is off by the local UTC offset. */
+export function parseApiDate(iso: string | null | undefined): Date {
+  if (!iso) return new Date(NaN);
+  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso.trim());
+  return new Date(hasTz ? iso : `${iso}Z`);
+}
 export const fmtTime = (iso: string) => {
-  const d = new Date(iso);
+  const d = parseApiDate(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
 };
 export const fmtDate = (iso: string) => {
-  const d = new Date(iso);
+  const d = parseApiDate(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 };
 export const minsAgo = (iso: string) => {
-  const ms = Date.now() - new Date(iso).getTime();
+  const ms = Date.now() - parseApiDate(iso).getTime();
   if (Number.isNaN(ms)) return "";
   const m = Math.max(0, Math.floor(ms / 60000));
   return m < 1 ? "just now" : m < 60 ? `${m}m ago` : `${Math.floor(m / 60)}h ${m % 60}m ago`;
 };
-export const todayISO = () => new Date().toISOString().slice(0, 10);
+/** Local (browser) calendar date, YYYY-MM-DD — "today" for the kitchen. */
+export const todayISO = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+export const localDateISO = (iso: string) => {
+  const d = parseApiDate(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+export const isToday = (iso: string) => localDateISO(iso) === todayISO();
 
 let _audioCtx: AudioContext | null = null;
 

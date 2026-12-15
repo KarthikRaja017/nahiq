@@ -23,8 +23,10 @@ import {
   Flame,
   FileBarChart,
   Plug,
+  IndianRupee,
+  LayoutGrid,
 } from "lucide-react";
-import { clearAuth, getStoredUser } from "@/lib/api";
+import { apiFetch, clearAuth, getStoredUser } from "@/lib/api";
 import ApprovalStatusBanner from "./ApprovalStatusBanner";
 import BackendBanner from "./BackendBanner";
 import PendingOrderAlert from "./PendingOrderAlert";
@@ -58,6 +60,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/analytics", label: "Analytics", icon: BarChart3 },
       { href: "/reports", label: "Reports", icon: FileBarChart },
+      { href: "/earnings", label: "Earnings", icon: IndianRupee },
       { href: "/payments", label: "Payments & Billing", icon: Wallet },
       { href: "/subscription", label: "Subscription", icon: CreditCard },
     ],
@@ -85,6 +88,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [blocked, setBlocked] = useState<string | null>(null);
   const [supportView, setSupportView] = useState(false);
   const [open, setOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState<boolean | null>(null);
+  const [busyMode, setBusyMode] = useState(false);
+  const [togglingOpen, setTogglingOpen] = useState(false);
   const [asideScrolling, setAsideScrolling] = useState(false);
   const asideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -137,7 +143,34 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     setSupportView(false);
     localStorage.removeItem("nahiq_support_view");
     setBlocked(u.role !== "shop_owner" ? u.role : null);
+    const rid = localStorage.getItem("nahiq_restaurant_id");
+    if (rid && u.role === "shop_owner") {
+      apiFetch<{ availability: { is_open: boolean; busy_mode: boolean } }>(`/restaurants/${rid}/hours`)
+        .then((r) => {
+          setIsOpen(r.availability.is_open);
+          setBusyMode(r.availability.busy_mode);
+        })
+        .catch(() => setIsOpen(null));
+    }
   }, [router, pathname]);
+
+  async function toggleOpen() {
+    const rid = localStorage.getItem("nahiq_restaurant_id");
+    if (!rid || isOpen == null || togglingOpen) return;
+    const next = !isOpen;
+    setTogglingOpen(true);
+    setIsOpen(next);
+    try {
+      await apiFetch(`/restaurants/${rid}/availability`, {
+        method: "PATCH",
+        body: JSON.stringify({ is_open: next, busy_mode: busyMode }),
+      });
+    } catch {
+      setIsOpen(!next); // server refused — revert, Availability page explains why
+    } finally {
+      setTogglingOpen(false);
+    }
+  }
 
   if (pathname === "/login") return <>{children}</>;
   if (blocked) {
@@ -204,6 +237,28 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             Partner{supportView ? " · Support" : ""}
           </span>
         </Link>
+        {isOpen != null && !supportView && (
+          <button
+            onClick={() => void toggleOpen()}
+            disabled={togglingOpen}
+            aria-pressed={isOpen}
+            title={isOpen ? "Accepting orders — tap to pause" : "Paused — tap to start accepting orders"}
+            className={cn(
+              "ml-1 flex shrink-0 cursor-pointer items-center gap-2 rounded-full py-1 pl-3 pr-1 text-xs font-extrabold text-white transition-colors duration-150 disabled:opacity-60",
+              isOpen ? "bg-emerald-600 hover:bg-emerald-700" : "bg-slate-500 hover:bg-slate-600"
+            )}
+          >
+            <span className="hidden min-[420px]:inline">{isOpen ? "Online" : "Offline"}</span>
+            <span className={cn("relative h-5 w-9 rounded-full bg-white/30", isOpen && "bg-white/40")}>
+              <span
+                className={cn(
+                  "absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-150",
+                  isOpen ? "left-[18px]" : "left-0.5"
+                )}
+              />
+            </span>
+          </button>
+        )}
         <div className="ml-auto flex items-center gap-3">
           <div className="flex items-center gap-2.5">
             <div className="hidden text-right sm:block">
@@ -291,10 +346,51 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             </p>
           </div>
         </aside>
-        <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-6">
+        <main className="min-w-0 flex-1 px-4 py-5 pb-24 sm:px-6 lg:px-8 lg:py-6 lg:pb-6">
           <div className="mx-auto w-full max-w-7xl">{children}</div>
         </main>
       </div>
+      {/* Partner-app bottom navigation (mobile) */}
+      <nav
+        aria-label="Primary"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-white/97 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
+      >
+        {[
+          { href: "/", label: "Home", icon: LayoutDashboard },
+          { href: "/orders", label: "Orders", icon: ClipboardList },
+          { href: "/menu", label: "Menu", icon: UtensilsCrossed },
+          { href: "/earnings", label: "Earnings", icon: IndianRupee },
+        ].map((n) => {
+          const active = pathname === n.href;
+          return (
+            <Link
+              key={n.href}
+              href={n.href}
+              onClick={() => setOpen(false)}
+              className={cn(
+                "flex flex-col items-center gap-0.5 py-2 text-[10.5px] font-extrabold transition-colors",
+                active ? "text-primary" : "text-muted"
+              )}
+            >
+              <n.icon size={20} strokeWidth={active ? 2.6 : 2} />
+              {n.label}
+              <span className={cn("h-1 w-1 rounded-full", active ? "bg-accent" : "bg-transparent")} />
+            </Link>
+          );
+        })}
+        <button
+          onClick={() => setOpen(!open)}
+          className={cn(
+            "flex cursor-pointer flex-col items-center gap-0.5 py-2 text-[10.5px] font-extrabold transition-colors",
+            open ? "text-primary" : "text-muted"
+          )}
+          aria-label="More sections"
+        >
+          <LayoutGrid size={20} strokeWidth={open ? 2.6 : 2} />
+          More
+          <span className={cn("h-1 w-1 rounded-full", open ? "bg-accent" : "bg-transparent")} />
+        </button>
+      </nav>
     </div>
   );
 }

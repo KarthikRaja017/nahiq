@@ -1,26 +1,31 @@
 "use client";
 export const dynamic = "force-dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { authedApi, errMsg, type Order, type OrderStatus } from "@/lib/api";
+import { authedApi, errMsg, type OrderStatus } from "@/lib/api";
 import { restaurantId } from "@/lib/orders";
-import { fmtTime, inr, minsAgo, beep, unlockAudio } from "@/lib/format";
+import { fmtTime, inr, beep, unlockAudio } from "@/lib/format";
+import { buildPrepMap, formatOverdue, orderTiming, type PartnerOrder, type PrepMap } from "@/lib/orderTiming";
+import ElapsedTimer, { useNow } from "@/components/ElapsedTimer";
+import Link from "next/link";
 import { isOrderSoundEnabled } from "@/components/PendingOrderAlert";
 import { selectedOutletId } from "@/app/outlets/page";
-import { Badge, Button, Empty, ErrorBox, Spinner, Toggle } from "@/components/ui";
+import { Badge, Button, Empty, ErrorBox, Spinner, Toggle, cn } from "@/components/ui";
 
 const COLS: { status: OrderStatus; title: string; next?: { status: OrderStatus; label: string } }[] = [
   { status: "PENDING_ACCEPTANCE", title: "New", next: { status: "ACCEPTED", label: "Accept" } },
   { status: "ACCEPTED", title: "Accepted", next: { status: "PREPARING", label: "Start preparing" } },
   { status: "PREPARING", title: "Preparing", next: { status: "READY", label: "Mark ready" } },
-  { status: "READY", title: "Ready", next: { status: "COLLECTED", label: "Mark collected" } },
+  { status: "READY", title: "Ready" },
 ];
 
 export default function KdsPage() {
-  const [orders, setOrders] = useState<Order[]>([]);
+  const [orders, setOrders] = useState<PartnerOrder[]>([]);
+  const [prepMap, setPrepMap] = useState<PrepMap>(new Map());
+  const [avgPrep, setAvgPrep] = useState<number | null>(null);
   const [loading, setLoading] = useState(true); const [error, setError] = useState("");
-  const [now, setNow] = useState(0);
+  const now = useNow(true);
   const [sound, setSound] = useState(true);
-  const [printOrder, setPrintOrder] = useState<Order | null>(null);
+  const [printOrder, setPrintOrder] = useState<PartnerOrder | null>(null);
   const knownNew = useRef<Set<string>>(new Set());
   const rid = restaurantId();
   const load = useCallback(async () => {
@@ -34,15 +39,21 @@ export default function KdsPage() {
       const fresh = list.filter(o => o.status === "PENDING_ACCEPTANCE" && !knownNew.current.has(String(o.id)));
       if (fresh.length && knownNew.current.size > 0 && isOrderSoundEnabled()) void beep();
       knownNew.current = new Set(list.filter(o => o.status === "PENDING_ACCEPTANCE").map(o => String(o.id)));
-      setOrders(list); setError("");
+      setOrders(list as PartnerOrder[]); setError("");
     }
     catch (e) { setError(errMsg(e)); } finally { setLoading(false); }
   }, [rid]);
-  useEffect(() => { setSound(isOrderSoundEnabled()); setNow(Date.now()); void load(); const t = setInterval(() => void load(), 15000); const clock = setInterval(() => setNow(Date.now()), 30000); return () => { clearInterval(t); clearInterval(clock); }; }, [load]);
-  async function advance(o: Order, status: OrderStatus) {
+  useEffect(() => {
+    setSound(isOrderSoundEnabled());
+    void load();
+    if (rid) authedApi().getRestaurantMenu(rid).then((m) => { const b = buildPrepMap(m as never); setPrepMap(b.prepMap); setAvgPrep(b.avgPrepMinutes); }).catch(() => undefined);
+    const t = setInterval(() => void load(), 15000);
+    return () => clearInterval(t);
+  }, [load, rid]);
+  async function advance(o: PartnerOrder, status: OrderStatus) {
     try { await authedApi().updateOrderStatus(o.id, status); window.dispatchEvent(new Event("nahiq:orders-changed")); void load(); } catch (e) { setError(errMsg(e)); }
   }
-  function printTicket(o: Order) {
+  function printTicket(o: PartnerOrder) {
     setPrintOrder(o);
     // Let the ticket render before opening the print dialog.
     setTimeout(() => window.print(), 50);
@@ -79,23 +90,49 @@ export default function KdsPage() {
       {error && <ErrorBox message={error} onRetry={() => void load()} />}
       <div className="grid gap-3 lg:grid-cols-4">
         {COLS.map(col => {
-          const list = orders.filter(o => o.status === col.status);
+          const list = orders.filter(o => o.status === col.status)
+            .sort((a, b) => (orderTiming(b, now, prepMap, avgPrep).delayed ? 1 : 0) - (orderTiming(a, now, prepMap, avgPrep).delayed ? 1 : 0) || a.created_at.localeCompare(b.created_at));
           return (
             <div key={col.status} className="rounded-2xl border border-line bg-lavender/40 p-3">
               <h2 className="mb-3 flex justify-between font-extrabold">{col.title}<Badge status={col.status}>{String(list.length)}</Badge></h2>
               <div className="space-y-3">
                 {list.map(o => {
-                  const ageMin = Math.floor((now - new Date(o.created_at).getTime()) / 60000);
-                  const delayed = ageMin > 30 && col.status !== "READY";
+                  const timing = orderTiming(o, now, prepMap, avgPrep);
                   return (
-                    <div key={o.id} className="rounded-xl border border-line bg-white p-3">
-                      <p className="text-lg font-extrabold">#{o.order_number ?? String(o.id)}</p>
-                      <p className="text-sm text-muted">{fmtTime(o.created_at)} · {minsAgo(o.created_at)}</p>
-                      <p className="mt-1 text-sm font-bold">Prep timer: {ageMin}m</p>
-                      {delayed && <p className="mt-1 rounded-lg bg-red-100 px-2 py-1 text-xs font-bold text-red-800">⚠ Delayed — past 30 min</p>}
-                      <p className="mt-1 text-sm">{(o.items ?? []).map(i => `${i.quantity}× ${i.name ?? i.item_name ?? "Item"}`).join(", ") || "Items not in payload"}</p>
-                      <p className="mt-1 text-sm font-bold">{inr(o.total_paise)}</p>
-                      {col.next && <Button className="mt-2 w-full px-2 py-1.5 text-xs" onClick={() => void advance(o, col.next!.status)}>{col.next.label}</Button>}
+                    <div key={o.id} className={cn("rounded-2xl border bg-white p-3.5", timing.delayed ? "border-red-300 shadow-[0_0_0_1px_rgba(217,45,32,0.25)]" : "border-line")}>
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-lg font-extrabold leading-tight">#{o.order_number ?? String(o.id)}</p>
+                        <span className={cn("rounded-lg px-2 py-1", timing.delayed ? "bg-red-600 text-white" : timing.dueSoon ? "bg-amber-100 text-amber-900" : "bg-lavender text-primary")}>
+                          <ElapsedTimer elapsedSec={timing.elapsedSec} className="text-base leading-none" />
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs font-semibold text-muted">
+                        {fmtTime(o.created_at)}
+                        {o.status === "PREPARING" && timing.expectedMinutes != null ? ` · expected ${timing.expectedMinutes} min` : ""}
+                      </p>
+                      {timing.delayed && <p className="mt-2 rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-extrabold text-white">Delayed · {formatOverdue(timing.overdueSec)}</p>}
+                      {timing.progress != null && (
+                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-lavender">
+                          <div className={cn("h-full rounded-full transition-[width] duration-1000 ease-linear", timing.delayed ? "bg-red-600" : timing.dueSoon ? "bg-amber-500" : "bg-royal")} style={{ width: `${Math.max(2, timing.progress * 100)}%` }} />
+                        </div>
+                      )}
+                      <ul className="mt-2.5 space-y-1 text-sm">
+                        {(o.items ?? []).map((i, ix) => (
+                          <li key={ix} className="font-semibold"><span className="font-extrabold text-primary">{i.quantity}×</span> {i.name ?? i.item_name ?? "Item"}</li>
+                        ))}
+                        {!(o.items ?? []).length && <li className="text-muted">Items not in payload</li>}
+                      </ul>
+                      <p className="mt-2 text-sm font-extrabold tabular-nums">{inr(o.total_paise)}</p>
+                      {col.next && (
+                        <Button variant={timing.delayed ? "danger" : "primary"} className={cn("mt-2.5 w-full py-2.5 text-sm", timing.delayed && "animate-attention")} onClick={() => void advance(o, col.next!.status)}>
+                          {timing.delayed && col.next.status === "READY" ? "Mark ready now" : col.next.label}
+                        </Button>
+                      )}
+                      {col.status === "READY" && (
+                        <Link href="/orders?tab=ready" className="mt-2.5 block rounded-xl bg-accent px-3 py-2.5 text-center text-sm font-extrabold text-white hover:bg-accent-light">
+                          Verify pickup OTP
+                        </Link>
+                      )}
                       <Button variant="outline" className="mt-2 w-full px-2 py-1.5 text-xs" onClick={() => printTicket(o)}>Print ticket</Button>
                     </div>
                   );

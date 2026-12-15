@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { manrope } from "./fonts";
 import Nav from "@/components/layout/Nav";
 import Footer from "@/components/layout/Footer";
 
@@ -24,7 +25,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="h-full antialiased">
+    <html lang="en" className={`${manrope.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col bg-white text-ink">
         <Nav />
         <main className="flex-1">{children}</main>

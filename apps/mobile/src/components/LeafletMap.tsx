@@ -41,16 +41,17 @@ export function LeafletMap({
     const safeCenter = JSON.stringify([center.latitude, center.longitude]);
     return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" />
 <style>
   html, body, #map { height: 100%; margin: 0; padding: 0; }
   .pin { display:flex; align-items:center; justify-content:center; width:30px; height:30px;
     border-radius:50% 50% 50% 0; transform: rotate(-45deg); border:2px solid #fff;
     box-shadow: 0 2px 6px rgba(0,0,0,.35); color:#fff; font-weight:800; font-size:13px;
-    font-family: -apple-system, sans-serif; }
+    font-family: 'Manrope', sans-serif; }
   .pin span { transform: rotate(45deg); }
   .pin-user { background:#2563eb; border-radius:50%; width:18px; height:18px; border:3px solid #fff; }
   .pin-rest { background:#5725C8; }
-  .leaflet-popup-content { font-family: -apple-system, sans-serif; font-size:13px; }
+  .leaflet-popup-content { font-family: 'Manrope', sans-serif; font-size:13px; }
 </style></head><body><div id="map"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>

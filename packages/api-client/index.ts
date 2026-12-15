@@ -919,14 +919,86 @@ export function createClient(opts: ClientOptions = {}) {
       req<ReviewOut>("/reviews", { method: "POST", body: JSON.stringify(payload) }),
     listRestaurantReviews: (restaurantId: number | string) =>
       req<ReviewOut[]>(`/restaurants/${restaurantId}/reviews`),
+    getPaymentMethods: () => req<PaymentMethods>("/payments/methods"),
     createPaymentCheckout: (orderId: number | string) =>
-      req<{ provider: string; order_id: number; amount_paise: number; currency: string; checkout?: string; razorpay_order_id?: string; payment_session_id?: string }>(
+      req<PaymentCheckout>(
         "/payments/create-checkout", { method: "POST", body: JSON.stringify({ order_id: Number(orderId) }) }),
+    verifyPayment: (payload: { order_id: number; razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) =>
+      req<{ order_id: number; payment_status: string; provider: string; already_paid: boolean }>(
+        "/payments/verify", { method: "POST", body: JSON.stringify(payload) }),
     simulatePaid: (orderId: number | string) =>
-      req<{ payment_status: string; order_id: number }>(`/payments/${orderId}/simulate-paid`, { method: "POST" }),
+      req<{ payment_status: string; order_id: number; demo?: boolean }>(`/payments/${orderId}/simulate-paid`, { method: "POST" }),
+    getMySettlements: (restaurantId?: number | string | null) =>
+      req<{ summary: SettlementSummary; settlements: Settlement[];
+            settlement_cycle: string; current_week: SettlementWeek }>(
+        `/settlements/me${restaurantId ? `?restaurant_id=${restaurantId}` : ""}`),
+    adminListSettlements: (params: { status?: string; restaurant_id?: number;
+                                      week_start?: string } = {}) => {
+      const q = new URLSearchParams();
+      if (params.status) q.set("status", params.status);
+      if (params.restaurant_id) q.set("restaurant_id", String(params.restaurant_id));
+      if (params.week_start) q.set("week_start", params.week_start);
+      const qs = q.toString();
+      return req<{ settlements: Settlement[]; summary: SettlementSummary;
+                   settlement_cycle: string; current_week: SettlementWeek }>(
+        `/admin/settlements${qs ? `?${qs}` : ""}`);
+    },
+    adminSettlementsSummary: () =>
+      req<{ restaurants: RestaurantSettlementTotals[]; summary: SettlementSummary;
+            settlement_cycle: string; current_week: SettlementWeek;
+            weeks: SettlementWeekTotals[] }>(
+        "/admin/settlements/summary"),
+    adminMarkSettlementPaid: (settlementId: number, payoutReference: string) =>
+      req<Settlement>(`/admin/settlements/${settlementId}/mark-paid`, {
+        method: "POST", body: JSON.stringify({ payout_reference: payoutReference }) }),
     joinWaitlist: (email: string, source = "homepage") =>
       req<{ ok: boolean; message: string }>("/waitlist", { method: "POST", body: JSON.stringify({ email, source }) }),
   };
+}
+
+/** Razorpay checkout + restaurant settlement ledger (migration 017).
+ *  Customer money lands in the platform owner's Razorpay account; a
+ *  settlement row is what the restaurant is owed after fee + GST on fee. */
+export interface PaymentMethods {
+  provider: "razorpay" | "cashfree" | "simulated" | string;
+  online_enabled: boolean; demo: boolean; currency: string;
+  detail?: string | null;
+}
+export interface PaymentCheckout {
+  provider: string; demo?: boolean; order_id: number;
+  amount_paise: number; currency: string; checkout?: string;
+  razorpay_order_id?: string; key_id?: string; payment_session_id?: string;
+  name?: string; description?: string;
+  prefill?: { name: string; email: string; contact: string };
+}
+export interface Settlement {
+  id: number; restaurant_id: number; restaurant_name?: string | null;
+  order_id: number; payment_id: number; provider: string; demo: boolean;
+  provider_payment_id?: string | null;
+  gross_paise: number; fee_paise: number; fee_gst_paise: number;
+  total_fee_paise: number; net_paise: number;
+  fee_rate_bps: number; fee_gst_rate_bps: number;
+  status: "PENDING" | "PAID" | "REVERSED" | string;
+  payout_reference?: string | null; paid_at?: string | null;
+  notes?: string | null; created_at?: string | null;
+  settlement_week_start?: string | null;
+  settlement_week_end?: string | null;
+  settlement_label?: string | null;
+}
+/** Mon-Sun settlement week (Asia/Kolkata); settlements run weekly. */
+export interface SettlementWeek {
+  week_start: string; week_end: string; label: string;
+}
+export interface SettlementSummary {
+  count: number; collected_paise: number; fees_paise: number;
+  net_paise: number; pending_count: number; pending_paise: number;
+  paid_count: number; paid_paise: number;
+  due_this_week_count: number; due_this_week_paise: number;
+}
+export interface SettlementWeekTotals extends SettlementWeek, SettlementSummary {}
+export interface RestaurantSettlementTotals extends SettlementSummary {
+  restaurant_id: number; restaurant_name: string;
+  weeks: SettlementWeekTotals[];
 }
 
 export type ApiClient = ReturnType<typeof createClient>;

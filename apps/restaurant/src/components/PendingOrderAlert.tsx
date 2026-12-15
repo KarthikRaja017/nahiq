@@ -91,11 +91,11 @@ export default function PendingOrderAlert() {
   };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-500 px-4 py-2 text-sm font-bold text-white">
+    <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-accent to-amber-500 px-3 py-2 text-[13px] font-extrabold text-white sm:px-4 sm:text-sm">
       <div className="flex items-center gap-2">
         <BellRing size={16} className="animate-bounce" />
         <span>
-          {pendingCount} new order{pendingCount === 1 ? "" : "s"} waiting for acceptance!
+          {pendingCount} new order{pendingCount === 1 ? "" : "s"} waiting<span className="hidden sm:inline"> for acceptance</span>!
         </span>
         {soundOn && audioBlocked && (
           <button
@@ -114,13 +114,13 @@ export default function PendingOrderAlert() {
           className="inline-flex items-center gap-1 rounded-lg bg-white/20 px-2.5 py-1 text-xs hover:bg-white/30 cursor-pointer"
         >
           {soundOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
-          {soundOn ? "Sound on" : "Muted"}
+          <span className="hidden min-[420px]:inline">{soundOn ? "Sound on" : "Muted"}</span>
         </button>
         <Link
-          href="/orders"
+          href="/orders?tab=new"
           className="rounded-lg bg-white px-3 py-1 text-xs font-extrabold text-amber-700 hover:bg-amber-50"
         >
-          Review &amp; Accept →
+          Review<span className="hidden sm:inline"> &amp; Accept</span> →
         </Link>
       </div>
     </div>

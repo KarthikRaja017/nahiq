@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { Alert, Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Alert, Image, Pressable, ScrollView, View } from "react-native";
+import { Text, TextInput } from "./typography";
 import { useRouter } from "expo-router";
 import { Pencil, Trash2 } from "lucide-react-native";
 import { useCart } from "../store/cart";

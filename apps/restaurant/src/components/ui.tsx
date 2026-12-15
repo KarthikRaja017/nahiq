@@ -27,12 +27,12 @@ export function Button({
     orange:
       "bg-accent text-white shadow-[0_1px_2px_rgba(255,106,0,0.28)] hover:bg-accent-light focus-visible:ring-2 focus-visible:ring-accent/40",
   }[variant];
-  const s = size === "sm" ? "rounded-lg px-3 py-1.5 text-xs" : "rounded-xl px-4 py-2 text-sm";
+  const s = size === "sm" ? "rounded-[10px] px-3 py-1.5 text-xs" : "rounded-xl px-4 py-2.5 text-sm";
   return (
     <button
       {...p}
       className={cn(
-        "inline-flex cursor-pointer items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,box-shadow] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100 outline-none",
+        "inline-flex cursor-pointer items-center justify-center gap-2 font-bold transition-[background-color,border-color,color,transform,box-shadow] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100 outline-none",
         s,
         v,
         className
@@ -46,7 +46,7 @@ export function Card({ className, ...p }: React.HTMLAttributes<HTMLDivElement>) 
     <div
       {...p}
       className={cn(
-        "rounded-2xl border border-line/90 bg-white shadow-[0_1px_2px_rgba(33,19,63,0.04),0_8px_24px_-14px_rgba(53,16,120,0.12)]",
+        "rounded-[18px] border border-line/80 bg-white shadow-[0_1px_2px_rgba(33,19,63,0.05),0_10px_28px_-18px_rgba(53,16,120,0.18)]",
         className
       )}
     />
@@ -98,6 +98,7 @@ const badgeColors: Record<string, string> = {
   PAID: "bg-emerald-50 text-emerald-800 ring-emerald-200/80",
   PENDING: "bg-amber-50 text-amber-800 ring-amber-200/80",
   FAILED: "bg-red-50 text-red-800 ring-red-200/80",
+  REVERSED: "bg-slate-100 text-slate-700 ring-slate-200",
   AUTHORIZED: "bg-sky-50 text-sky-800 ring-sky-200/80",
   PARTIALLY_REFUNDED: "bg-orange-50 text-orange-800 ring-orange-200/80",
   OPEN: "bg-emerald-50 text-emerald-800 ring-emerald-200/80",
@@ -112,11 +113,11 @@ export function Badge({ status, children }: { status?: string; children?: React.
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold tracking-wide ring-1 ring-inset",
+        "inline-flex items-center rounded-md px-2 py-0.5 text-[10.5px] font-extrabold uppercase tracking-wider ring-1 ring-inset",
         badgeColors[status ?? ""] ?? "bg-lavender text-primary ring-lavender-light"
       )}
     >
-      {children ?? status}
+      {children ?? (status ?? "").replace(/_/g, " ")}
     </span>
   );
 }
@@ -185,7 +186,7 @@ export function Stat({
         <p className="text-[11px] font-bold uppercase tracking-wider text-muted">{label}</p>
         {icon && <div className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-xl", accentBar)}>{icon}</div>}
       </div>
-      <p className="mt-2 text-2xl font-extrabold tracking-tight text-ink tabular-nums">{value}</p>
+      <p className="mt-1.5 text-[26px] font-extrabold leading-none tracking-tight text-ink tabular-nums">{value}</p>
       {sub && <p className="mt-1 text-xs text-muted">{sub}</p>}
     </Card>
   );
@@ -272,13 +273,13 @@ export function Select({
 
 export const Tabs = TabsPrimitive.Root;
 export const TabsList = ({ className, ...p }: React.ComponentProps<typeof TabsPrimitive.List>) => (
-  <TabsPrimitive.List {...p} className={cn("inline-flex flex-wrap gap-1 rounded-xl border border-line/70 bg-lavender/70 p-1", className)} />
+  <TabsPrimitive.List {...p} className={cn("inline-flex flex-wrap gap-1.5", className)} />
 );
 export const TabsTrigger = ({ className, ...p }: React.ComponentProps<typeof TabsPrimitive.Trigger>) => (
   <TabsPrimitive.Trigger
     {...p}
     className={cn(
-      "cursor-pointer rounded-lg px-3.5 py-1.5 text-sm font-semibold text-muted transition-[background-color,color,box-shadow] duration-150 data-[state=active]:bg-white data-[state=active]:text-primary data-[state=active]:shadow-sm",
+      "cursor-pointer rounded-full border border-line bg-white px-4 py-2 text-sm font-bold text-muted transition-[background-color,color,border-color,box-shadow] duration-150 hover:border-royal/40 hover:text-ink data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-white data-[state=active]:shadow-[0_4px_14px_-6px_rgba(53,16,120,0.55)]",
       className
     )}
   />
@@ -316,7 +317,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
       onClick={() => onChange(!checked)}
       className={cn(
         "relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]",
-        checked ? "bg-royal" : "bg-slate-300"
+        checked ? "bg-emerald-600" : "bg-slate-300"
       )}
     >
       <span

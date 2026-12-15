@@ -11,3 +11,4 @@ python-multipart==0.0.20
 pytest==8.3.4
 httpx==0.28.1
 slowapi==0.1.10  # Phase 4 rate limiting (per-IP; installed cleanly, no build impact)
+razorpay==2.0.1  # Razorpay Orders API (checkout); signatures verified in services/razorpay_gateway.py

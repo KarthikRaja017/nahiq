@@ -2,14 +2,23 @@
 import os
 from pathlib import Path
 
-# Auto-load Supabase Storage / auth keys from backend/.env when not already
+# Auto-load Supabase + payment keys from backend/.env when not already
 # exported in the shell (without overriding DATABASE_URL or test env vars).
+# Payment keys live here so the owner only edits backend/.env — see
+# docs/razorpay-setup.md. Real shell env vars always win.
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 _AUTO_LOAD_KEYS = {
     "SUPABASE_URL",
     "SUPABASE_SERVICE_ROLE_KEY",
     "SUPABASE_STORAGE_BUCKET",
     "SUPABASE_JWT_SECRET",
+    "PAYMENT_PROVIDER",
+    "RAZORPAY_KEY_ID",
+    "RAZORPAY_KEY_SECRET",
+    "RAZORPAY_WEBHOOK_SECRET",
+    "RAZORPAY_FEE_PERCENT",
+    "RAZORPAY_FEE_GST_PERCENT",
+    "SETTLEMENT_CYCLE",
 }
 if _ENV_FILE.is_file():
     for _raw in _ENV_FILE.read_text(encoding="utf-8").splitlines():
@@ -46,6 +55,15 @@ class Settings:
     RAZORPAY_KEY_ID: str = os.environ.get("RAZORPAY_KEY_ID", "")
     RAZORPAY_KEY_SECRET: str = os.environ.get("RAZORPAY_KEY_SECRET", "")
     RAZORPAY_WEBHOOK_SECRET: str = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
+    # Settlement ledger: gateway fee deducted from what the restaurant is
+    # owed. Defaults are Razorpay's standard 2% fee + 18% GST on the fee;
+    # the actual rate on the owner's account may differ (e.g. UPI pricing),
+    # so both are env-configurable. See services/settlements.py.
+    RAZORPAY_FEE_PERCENT: float = float(os.environ.get("RAZORPAY_FEE_PERCENT", "2"))
+    RAZORPAY_FEE_GST_PERCENT: float = float(os.environ.get("RAZORPAY_FEE_GST_PERCENT", "18"))
+    # Owner decision (2026-12-15): restaurants are settled WEEKLY, with the
+    # gateway fee + GST deducted from each restaurant's payout (above).
+    SETTLEMENT_CYCLE: str = os.environ.get("SETTLEMENT_CYCLE", "weekly").lower()
     CASHFREE_APP_ID: str = os.environ.get("CASHFREE_APP_ID", "")
     CASHFREE_SECRET_KEY: str = os.environ.get("CASHFREE_SECRET_KEY", "")
     CASHFREE_WEBHOOK_SECRET: str = os.environ.get("CASHFREE_WEBHOOK_SECRET", "")
