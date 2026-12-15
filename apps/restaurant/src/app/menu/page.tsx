@@ -1,11 +1,11 @@
 "use client";
 export const dynamic = "force-dynamic";
 import { useCallback, useEffect, useState } from "react";
-import { FolderPlus, Image as ImageIcon, Pencil, Plus, Trash2 } from "lucide-react";
+import { Clock, FolderPlus, Image as ImageIcon, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { apiFetch, authedApi, errMsg, type MenuItem } from "@/lib/api";
 import { restaurantId } from "@/lib/orders";
 import { inr } from "@/lib/format";
-import { Badge, Button, Card, Dialog, Empty, ErrorBox, Input, Label, Select, Spinner, Table, Textarea, Toggle } from "@/components/ui";
+import { Button, Card, Dialog, Empty, ErrorBox, Input, Label, Select, Spinner, Textarea, Toggle, cn } from "@/components/ui";
 import UploadField from "@/components/UploadField";
 import CustomisationBuilder from "@/components/CustomisationBuilder";
 
@@ -55,6 +55,22 @@ function normalizeMenu(res: MenuResponse): { items: (MenuItem & { category_name?
   return { items: Array.isArray(list) ? list.map((it) => mapItem(it)) : [], categories: [] };
 }
 
+/** Dish/category photo with a clean placeholder if the image fails to load. */
+function Thumb({ src, alt, className }: { src?: string | null; alt: string; className: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) {
+    return (
+      <div className={cn("flex shrink-0 items-center justify-center border border-dashed border-line bg-lavender/40 text-muted", className)}>
+        <ImageIcon size={18} />
+      </div>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={src} alt={alt} onError={() => setFailed(true)} className={cn("shrink-0 border border-line object-cover", className)} />
+  );
+}
+
 export default function MenuPage() {
   const [items, setItems] = useState<(MenuItem & { category_name?: string })[]>([]);
   const [categories, setCategories] = useState<Cat[]>([]);
@@ -67,6 +83,8 @@ export default function MenuPage() {
   const [editingCat, setEditingCat] = useState<Cat | null>(null);
   const [catForm, setCatForm] = useState<CatForm>(EMPTY_CAT);
   const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState("");
+  const [activeCat, setActiveCat] = useState("All");
   const rid = restaurantId();
 
   const load = useCallback(async () => {
@@ -186,9 +204,10 @@ export default function MenuPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold text-ink">Menu &amp; Category Photos</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight text-ink">Menu</h1>
           <p className="text-sm text-muted">
-            Upload food photos for every dish and category — stored in your Supabase bucket and shown on the Customer app.
+            {items.length} item{items.length === 1 ? "" : "s"} · {items.filter((i) => i.is_available).length} available ·{" "}
+            {categories.length} categor{categories.length === 1 ? "y" : "ies"} — photos show on the customer app.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -229,6 +248,44 @@ export default function MenuPage() {
 
       {error && <ErrorBox message={error} onRetry={() => void load()} />}
 
+      {/* Search + category filter */}
+      <div className="space-y-3">
+        <div className="relative">
+          <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search dishes…"
+            className="rounded-full py-2.5 pl-10"
+            aria-label="Search menu items"
+          />
+        </div>
+        <div className="no-scrollbar -mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+          <div className="flex min-w-max gap-2">
+            {["All", ...cats].map((cat) => (
+              <button
+                key={cat}
+                onClick={() => setActiveCat(cat)}
+                aria-pressed={activeCat === cat}
+                className={cn(
+                  "cursor-pointer rounded-full border px-4 py-1.5 text-[13px] font-extrabold transition-[background-color,color,border-color] duration-150",
+                  activeCat === cat
+                    ? "border-primary bg-primary text-white"
+                    : "border-line bg-white text-muted hover:border-royal/40 hover:text-ink"
+                )}
+              >
+                {cat}
+                {cat !== "All" && (
+                  <span className="ml-1.5 tabular-nums opacity-70">
+                    {items.filter((i) => catName(i) === cat).length}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
       {/* Categories strip with image upload status */}
       <Card className="p-4">
         <div className="flex items-center justify-between">
@@ -242,14 +299,7 @@ export default function MenuPage() {
                 key={c.id}
                 className="flex items-center gap-3 rounded-xl border border-line/80 bg-[var(--color-surface)] p-2.5"
               >
-                {c.image_url ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={c.image_url} alt={c.name} className="h-12 w-12 shrink-0 rounded-xl object-cover" />
-                ) : (
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-lavender text-primary">
-                    <ImageIcon size={18} />
-                  </div>
-                )}
+                <Thumb src={c.image_url} alt={c.name} className="h-12 w-12 rounded-xl" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-bold text-ink">{c.name}</p>
                   <p className="truncate text-xs text-muted">
@@ -285,77 +335,109 @@ export default function MenuPage() {
         )}
       </Card>
 
-      {cats.map((cat) => {
-        const catItems = items.filter((i) => catName(i) === cat);
-        if (!catItems.length) return null;
-        const catObj = categories.find((c) => c.name === cat);
-        return (
-          <Card key={cat} className="p-4">
-            <div className="mb-3 flex items-center gap-3">
-              {catObj?.image_url && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={catObj.image_url} alt={cat} className="h-9 w-9 rounded-lg object-cover" />
-              )}
-              <h2 className="text-base font-extrabold text-ink">{cat}</h2>
-              <span className="rounded-full bg-lavender px-2 py-0.5 text-[11px] font-bold text-primary">
-                {catItems.length}
-              </span>
-            </div>
-            <Table head={["Photo", "Item", "Price", "Veg", "Prep", "Available", "Actions"]}>
-              {catItems.map((it) => (
-                <tr key={it.id} className="align-middle">
-                  <td>
-                    {it.image_url ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={it.image_url} alt={it.name} className="h-11 w-11 rounded-xl border border-line object-cover" />
-                    ) : (
-                      <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-dashed border-line bg-lavender/40 text-muted">
-                        <ImageIcon size={16} />
-                      </div>
+      {cats
+        .filter((cat) => activeCat === "All" || cat === activeCat)
+        .map((cat) => {
+          const catItems = items.filter(
+            (i) =>
+              catName(i) === cat &&
+              (!query.trim() || i.name.toLowerCase().includes(query.trim().toLowerCase()))
+          );
+          if (!catItems.length) return null;
+          const catObj = categories.find((c) => c.name === cat);
+          return (
+            <section key={cat} aria-label={cat}>
+              <div className="mb-2.5 flex items-center gap-2.5 px-0.5">
+                {catObj?.image_url && <Thumb src={catObj.image_url} alt="" className="h-8 w-8 rounded-lg" />}
+                <h2 className="text-base font-extrabold text-ink">{cat}</h2>
+                <span className="rounded-full bg-lavender px-2 py-0.5 text-[11px] font-extrabold text-primary tabular-nums">
+                  {catItems.length}
+                </span>
+                <span className="text-xs font-semibold text-muted">
+                  {catItems.filter((i) => i.is_available).length} available
+                </span>
+              </div>
+              <Card className="divide-y divide-line/60 overflow-hidden">
+                {catItems.map((it) => (
+                  <div
+                    key={it.id}
+                    className={cn(
+                      "flex items-center gap-3.5 px-4 py-3.5 transition-colors hover:bg-lavender/25 sm:gap-4",
+                      !it.is_available && "opacity-60"
                     )}
-                  </td>
-                  <td>
-                    <b className="text-ink">{it.name}</b>
-                    {it.description && <p className="text-xs text-muted">{it.description}</p>}
-                  </td>
-                  <td className="font-bold tabular-nums">{inr(it.price_paise)}</td>
-                  <td>{it.is_veg ? <Badge status="READY">Veg</Badge> : <Badge status="REFUND_PENDING">Non-veg</Badge>}</td>
-                  <td>{it.prep_minutes ?? "—"} min</td>
-                  <td>
-                    <Toggle checked={it.is_available} onChange={() => void toggleAvail(it)} label={`Availability of ${it.name}`} />
-                  </td>
-                  <td>
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setEditing(it);
-                          setForm({
-                            name: it.name,
-                            description: it.description ?? "",
-                            price: String((it.price_paise ?? 0) / 100),
-                            is_veg: it.is_veg,
-                            prep_minutes: String(it.prep_minutes ?? 15),
-                            image_url: it.image_url ?? "",
-                            category_id: it.category_id ?? "",
-                          });
-                          setDialog(true);
-                        }}
-                      >
-                        Edit
-                      </Button>
-                      <Button size="sm" variant="danger" onClick={() => void remove(it)}>
-                        Delete
-                      </Button>
+                  >
+                    <Thumb src={it.image_url} alt={it.name} className="h-14 w-14 rounded-2xl sm:h-16 sm:w-16" />
+                    <div className="min-w-0 flex-1">
+                      <p className="flex items-center gap-1.5 truncate text-[15px] font-extrabold text-ink">
+                        <span
+                          className={cn(
+                            "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border-2",
+                            it.is_veg ? "border-emerald-600" : "border-red-700"
+                          )}
+                          title={it.is_veg ? "Veg" : "Non-veg"}
+                          aria-label={it.is_veg ? "Veg" : "Non-veg"}
+                        >
+                          <span className={cn("h-1.5 w-1.5 rounded-full", it.is_veg ? "bg-emerald-600" : "bg-red-700")} />
+                        </span>
+                        <span className="truncate">{it.name}</span>
+                      </p>
+                      {it.description && <p className="mt-0.5 line-clamp-1 text-xs text-muted">{it.description}</p>}
+                      <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[13px]">
+                        <span className="font-extrabold tabular-nums text-ink">{inr(it.price_paise)}</span>
+                        {it.prep_minutes != null && (
+                          <span className="inline-flex items-center gap-1 font-semibold text-muted">
+                            <Clock size={12} /> {it.prep_minutes} min
+                          </span>
+                        )}
+                        <span className={cn("font-bold", it.is_available ? "text-emerald-700" : "text-muted")}>
+                          {it.is_available ? "Available" : "Unavailable"}
+                        </span>
+                      </p>
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </Table>
-          </Card>
-        );
-      })}
+                    <div className="flex shrink-0 flex-col items-end gap-2 sm:flex-row sm:items-center">
+                      <Toggle
+                        checked={it.is_available}
+                        onChange={() => void toggleAvail(it)}
+                        label={`Availability of ${it.name}`}
+                      />
+                      <div className="flex gap-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          aria-label={`Edit ${it.name}`}
+                          onClick={() => {
+                            setEditing(it);
+                            setForm({
+                              name: it.name,
+                              description: it.description ?? "",
+                              price: String((it.price_paise ?? 0) / 100),
+                              is_veg: it.is_veg,
+                              prep_minutes: String(it.prep_minutes ?? 15),
+                              image_url: it.image_url ?? "",
+                              category_id: it.category_id ?? "",
+                            });
+                            setDialog(true);
+                          }}
+                        >
+                          <Pencil size={13} /> <span className="hidden sm:inline">Edit</span>
+                        </Button>
+                        <Button size="sm" variant="ghost" aria-label={`Delete ${it.name}`} onClick={() => void remove(it)}>
+                          <Trash2 size={14} className="text-red-600" />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </Card>
+            </section>
+          );
+        })}
+
+      {items.length > 0 &&
+        query.trim() &&
+        !items.some((i) => i.name.toLowerCase().includes(query.trim().toLowerCase())) && (
+          <Empty title={`No dishes match “${query.trim()}”`} hint="Try a different search, or clear it to see the full menu." />
+        )}
 
       {!items.length && (
         <Empty title="No menu items yet" hint="Add your first item — upload its food photo straight to Supabase Storage." />

@@ -6,20 +6,21 @@ import {
   ArrowRight,
   CheckCircle2,
   ChefHat,
-  Clock,
   ClipboardList,
   Flame,
   IndianRupee,
-  ShoppingBag,
   Tag,
   TrendingUp,
   UtensilsCrossed,
   XCircle,
 } from "lucide-react";
-import { authedApi, errMsg, type MyRestaurantStatus, type Order } from "@/lib/api";
+import { authedApi, errMsg, type MyRestaurantStatus } from "@/lib/api";
 import { pickRestaurantId } from "@/lib/orders";
-import { inr, todayISO } from "@/lib/format";
-import { Badge, Card, Empty, ErrorBox, Select, Spinner, Stat } from "@/components/ui";
+import { inr, isToday, todayISO } from "@/lib/format";
+import { buildPrepMap, type PartnerOrder, type PrepMap } from "@/lib/orderTiming";
+import OrderCard from "@/components/OrderCard";
+import StatsHeader from "@/components/StatsHeader";
+import { Badge, Card, Empty, ErrorBox, Select, Spinner } from "@/components/ui";
 import FssaiRenewalForm from "@/components/FssaiRenewalForm";
 
 type AnalyticsSummary = {
@@ -36,7 +37,8 @@ export default function DashboardPage() {
   const [restaurants, setRestaurants] = useState<{ id: string; name: string }[]>([]);
   const [statuses, setStatuses] = useState<MyRestaurantStatus[]>([]);
   const [rid, setRid] = useState("");
-  const [orders, setOrders] = useState<Order[]>([]);
+  const [orders, setOrders] = useState<PartnerOrder[]>([]);
+  const [prepMap, setPrepMap] = useState<PrepMap>(new Map());
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const [offers, setOffers] = useState<{ code: string; discount_type: string; discount_value: number }[]>([]);
   const [avgPrep, setAvgPrep] = useState<number | null>(null);
@@ -53,7 +55,7 @@ export default function DashboardPage() {
         authedApi().listCoupons(id),
         authedApi().getRestaurantMenu(id),
       ]);
-      if (os.status === "fulfilled") setOrders(os.value);
+      if (os.status === "fulfilled") setOrders(os.value as PartnerOrder[]);
       else setError(errMsg(os.reason));
       if (an.status === "fulfilled") setAnalytics(an.value as AnalyticsSummary);
       if (cp.status === "fulfilled") setOffers(cp.value.filter((c) => c.is_active));
@@ -61,6 +63,7 @@ export default function DashboardPage() {
         const all = [...(menu.value.categories ?? []).flatMap((c) => c.items), ...(menu.value.uncategorised ?? [])];
         const preps = all.map((i) => i.prep_time_minutes ?? i.prep_minutes ?? 0).filter((n) => n > 0);
         setAvgPrep(preps.length ? Math.round(preps.reduce((a, b) => a + b, 0) / preps.length) : null);
+        setPrepMap(buildPrepMap(menu.value as never).prepMap);
       }
     } catch (e) {
       setError(errMsg(e));
@@ -109,11 +112,8 @@ export default function DashboardPage() {
       });
   }, [load]);
 
-  const today = orders.filter((o) => o.created_at.slice(0, 10) === todayISO());
+  const today = orders.filter((o) => isToday(o.created_at));
   const count = (s: string) => today.filter((o) => o.status === s).length;
-  const sales = today
-    .filter((o) => ["PAID", "AUTHORIZED"].includes(o.payment_status) || o.status === "COLLECTED")
-    .reduce((s, o) => s + o.total_paise, 0);
   const popular = new Map<string, number>();
   today.forEach((o) =>
     (o.items ?? []).forEach((it) => {
@@ -174,6 +174,12 @@ export default function DashboardPage() {
               <ChefHat size={14} /> Open KDS
             </Link>
             <Link
+              href="/earnings"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3.5 py-2 text-xs font-bold text-ink transition hover:border-royal/40 hover:bg-lavender/50"
+            >
+              <IndianRupee size={14} /> Earnings
+            </Link>
+            <Link
               href="/menu"
               className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3.5 py-2 text-xs font-bold text-ink transition hover:border-royal/40 hover:bg-lavender/50"
             >
@@ -200,36 +206,58 @@ export default function DashboardPage() {
             ) : null;
           })()}
 
-          {/* Primary KPIs */}
-          <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-            <Stat
-              label="Today's sales"
-              value={inr(sales)}
-              sub={today.length ? `Avg ${inr(Math.round(today.reduce((s, o) => s + o.total_paise, 0) / today.length))} / order` : "No orders yet"}
-              icon={<IndianRupee size={16} />}
-              tone="accent"
-            />
-            <Stat
-              label="Orders today"
-              value={String(today.length)}
-              sub={`${count("COLLECTED")} collected`}
-              icon={<ShoppingBag size={16} />}
-            />
-            <Stat
-              label="Pending acceptance"
-              value={String(pendingCount)}
-              sub={`${count("PREPARING")} preparing · ${count("READY")} ready`}
-              icon={<Flame size={16} />}
-              tone={pendingCount > 0 ? "warning" : "default"}
-            />
-            <Stat
-              label="Avg prep time"
-              value={avgPrep != null ? `${avgPrep} min` : "—"}
-              sub={`${offers.length} active coupon${offers.length === 1 ? "" : "s"}`}
-              icon={<Clock size={16} />}
-              tone="success"
-            />
-          </div>
+          {/* Stats header */}
+          <StatsHeader orders={orders} avgPrepMinutes={avgPrep} />
+
+          {pendingCount > 0 && (
+            <Link
+              href="/orders?tab=new"
+              className="flex items-center justify-between gap-3 rounded-[18px] border border-red-200 bg-red-50 px-4 py-3.5 transition-colors hover:bg-red-100/70"
+            >
+              <span className="flex items-center gap-2.5 text-sm font-extrabold text-red-800">
+                <span className="animate-live-dot h-2.5 w-2.5 shrink-0 rounded-full bg-red-600" />
+                {pendingCount} new order{pendingCount === 1 ? "" : "s"} waiting for acceptance
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 text-sm font-extrabold text-red-700">
+                Review <ArrowRight size={15} />
+              </span>
+            </Link>
+          )}
+
+          {/* Live orders preview */}
+          {(() => {
+            const live = orders
+              .filter((o) => ["PENDING_ACCEPTANCE", "ACCEPTED", "PREPARING", "READY"].includes(o.status))
+              .sort((a, b) =>
+                (a.status === "PENDING_ACCEPTANCE" ? 0 : 1) - (b.status === "PENDING_ACCEPTANCE" ? 0 : 1) ||
+                a.created_at.localeCompare(b.created_at)
+              )
+              .slice(0, 3);
+            if (!live.length) return null;
+            return (
+              <section aria-label="Live orders">
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="flex items-center gap-2 text-base font-extrabold text-ink">
+                    <Flame size={17} className="text-accent" /> Live orders
+                  </h2>
+                  <Link href="/orders" className="text-xs font-extrabold text-royal hover:underline">
+                    Open orders board →
+                  </Link>
+                </div>
+                <div className="grid items-start gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+                  {live.map((o) => (
+                    <OrderCard
+                      key={o.id}
+                      order={o}
+                      prepMap={prepMap}
+                      avgPrepMinutes={avgPrep}
+                      onChanged={() => rid && void load(rid)}
+                    />
+                  ))}
+                </div>
+              </section>
+            );
+          })()}
 
           {/* Pipeline strip */}
           <Card className="p-4">
@@ -241,16 +269,16 @@ export default function DashboardPage() {
             </div>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
               {[
-                { label: "Pending", val: count("PENDING_ACCEPTANCE"), cls: "bg-amber-50 border-amber-200/70 text-amber-900" },
-                { label: "Preparing", val: count("PREPARING"), cls: "bg-violet-50 border-violet-200/70 text-violet-900" },
-                { label: "Ready", val: count("READY"), cls: "bg-emerald-50 border-emerald-200/70 text-emerald-900" },
-                { label: "Collected", val: count("COLLECTED"), cls: "bg-green-50 border-green-200/70 text-green-900" },
-                { label: "Cancelled", val: count("CANCELLED") + count("REJECTED"), cls: "bg-red-50 border-red-200/70 text-red-900" },
+                { label: "New", val: count("PENDING_ACCEPTANCE"), tab: "new", cls: "bg-amber-50 border-amber-200/70 text-amber-900" },
+                { label: "Preparing", val: count("ACCEPTED") + count("PREPARING"), tab: "preparing", cls: "bg-violet-50 border-violet-200/70 text-violet-900" },
+                { label: "Ready", val: count("READY"), tab: "ready", cls: "bg-emerald-50 border-emerald-200/70 text-emerald-900" },
+                { label: "Collected", val: count("COLLECTED"), tab: "completed", cls: "bg-green-50 border-green-200/70 text-green-900" },
+                { label: "Cancelled", val: count("CANCELLED") + count("REJECTED"), tab: "completed", cls: "bg-red-50 border-red-200/70 text-red-900" },
               ].map((s) => (
-                <div key={s.label} className={`rounded-xl border px-3.5 py-2.5 ${s.cls}`}>
+                <Link key={s.label} href={`/orders?tab=${s.tab}`} className={`rounded-xl border px-3.5 py-2.5 transition-transform duration-150 hover:-translate-y-0.5 ${s.cls}`}>
                   <p className="text-[11px] font-bold uppercase tracking-wider opacity-75">{s.label}</p>
                   <p className="mt-1 text-xl font-extrabold tabular-nums">{s.val}</p>
-                </div>
+                </Link>
               ))}
             </div>
           </Card>
